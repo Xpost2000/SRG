@@ -601,6 +601,84 @@ static int R_triangle_clip(POLY_G3* triangle, int avg_z)
   return 1;
 }
 
+static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
+{
+  Render_Mesh* mesh;
+  POLY_G3*     triangle;  
+  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
+
+  for (i = 0; i < mesh->vertex_count; i+=3) {
+    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
+    gte_rtpt_b();
+    gte_nclip_b();
+    gte_stopz(&z);
+
+    if ((z <= 0)) {
+      continue;
+    }
+
+    gte_avsz3_b();
+    gte_stotz(&z);
+
+    triangle = _alloc_primitive2();
+    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
+
+    if (R_triangle_clip(triangle, z)) {
+      continue;
+    }
+
+    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
+    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
+    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
+
+    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
+    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
+    gte_nct_b();
+    gte_strgb3_g3(triangle);
+
+    _sort_primitive(z, triangle);
+  }
+}
+
+static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
+{
+  Render_Mesh* mesh;
+  POLY_GT3*     triangle;  
+  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
+
+  for (i = 0; i < mesh->vertex_count; i+=3) {
+    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
+    gte_rtpt_b();
+    gte_nclip_b();
+    gte_stopz(&z);
+
+    if ((z <= 0)) {
+      continue;
+    }
+
+    gte_avsz3_b();
+    gte_stotz(&z);
+
+    triangle = _alloc_primitive2();
+    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
+
+    if (R_triangle_clip(triangle, z)) {
+      continue;
+    }
+
+    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
+    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
+    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
+
+    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
+    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
+    gte_nct_b();
+    gte_strgb3_g3(triangle);
+
+    _sort_primitive(z, triangle);
+  }
+}
+
 static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
 {
   //
@@ -610,7 +688,6 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   //
   Render_Mesh* mesh;
   POLY_G3*     triangle;  
-  int          i;
   int          z;
 
   MATRIX  xform_matrix;
@@ -654,37 +731,10 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   gte_SetRotMatrix(&xform_matrix);
   gte_SetTransMatrix(&xform_matrix);
 
-  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
-  for (i = 0; i < mesh->vertex_count; i+=3) {
-    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
-    gte_rtpt_b();
-    gte_nclip_b();
-    gte_stopz(&z);
-
-    if ((z <= 0)) {
-      continue;
-    }
-
-    gte_avsz3_b();
-    gte_stotz(&z);
-
-    triangle = _alloc_primitive2();
-    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
-
-    if (R_triangle_clip(triangle, z)) {
-      continue;
-    }
-
-    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
-    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
-    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
-
-    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
-    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
-    gte_nct_b();
-    gte_strgb3_g3(triangle);
-
-    _sort_primitive(z, triangle);
+  if (mesh->uvs != NULL) {
+    R_render_command_present_textured_mesh(mesh_command);
+  } else {
+    R_render_command_present_untextured_mesh(mesh_command);
   }
 }
 
