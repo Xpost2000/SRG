@@ -44,11 +44,13 @@ psn00bsdk_add_executable(game GPREL
 					source/memory_card.c
 					source/input_action.c
 					source/render.c
+					source/camera.c
 					source/vram.c
 					source/font.c
 					source/serializer.c
 					source/spu.c
-                                        source/world.c
+					source/world.c
+					source/world_builder.c
 					source/audio.c
 					source/mml.c
 					source/ps1_mem_limit.c
