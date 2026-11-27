@@ -603,9 +603,10 @@ static int R_triangle_clip(POLY_G3* triangle, int avg_z)
 
 static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
 {
-  Render_Mesh* mesh;
-  POLY_G3*     triangle;  
-  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
+  Render_Mesh*		mesh;
+  POLY_G3*		triangle;  
+  int			z;
+  Render_Buffer*	buffer = &g_buffers[g_active_buffer];
 
   for (i = 0; i < mesh->vertex_count; i+=3) {
     gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
@@ -642,9 +643,10 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
 
 static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
 {
-  Render_Mesh* mesh;
-  POLY_GT3*     triangle;  
-  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
+  Render_Mesh*		mesh;
+  POLY_GT3*		triangle;  
+  int			z;
+  Render_Buffer*	buffer = &g_buffers[g_active_buffer];
 
   for (i = 0; i < mesh->vertex_count; i+=3) {
     gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
@@ -670,6 +672,10 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
     setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
 
+    setUV0(triangle,    mesh->uvs[i].u, mesh->uvs[i].v);
+    setUV1(triangle,  mesh->uvs[i+1].u, mesh->uvs[i+1].v);
+    setUV2(triangle,  mesh->uvs[i+2].u, mesh->uvs[i+2].v);
+
     gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
     gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
     gte_nct_b();
@@ -687,8 +693,6 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   // code...
   //
   Render_Mesh* mesh;
-  POLY_G3*     triangle;  
-  int          z;
 
   MATRIX  xform_matrix;
   MATRIX  local_light_matrix;
