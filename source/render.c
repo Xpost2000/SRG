@@ -704,6 +704,9 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     setPolyGT3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
+    triangle->tpage = mesh->tpage_id;
+    triangle->clut = mesh->clut_id;
+
     if (R_triangle_clip_gt3(triangle, z)) {
       continue;
     }

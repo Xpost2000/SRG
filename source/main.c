@@ -317,6 +317,7 @@ static uint8_t      g_iconfile[CD_SECTOR_SIZE]; // memory card icon TIM, one CD 
 static Font         g_font1;
 static Font         g_font2;
 static Vram_Texture g_logo;
+static Vram_Texture g_m2tex;
 
 //
 // Files that end up in VRAM only pass through here at load time. The GPU's DMA
@@ -874,6 +875,9 @@ static void load_textures(void)
     case FIDX__RES_LOGO_TIM: {
       g_logo = load_tim_to_vram(g_texturefile);
     } break;
+    case FIDX__RES_M2TEX_TIM: {
+      g_m2tex = load_tim_to_vram(g_texturefile);
+    } break;
     default: {
       assert(0 && "[MAIN] Texture file with nothing to receive it.");
     } break;
@@ -994,6 +998,12 @@ int main(int argc, const char **argv)
 
           cursor += sizeof(SVECTOR) * g_m2.vertex_count;
           g_m2.normals = (SVECTOR*)cursor;
+
+          cursor += sizeof(SVECTOR) * g_m2.vertex_count;
+          g_m2.uvs = (UVVECTOR*)cursor;
+
+	  g_m2.tpage_id = g_m2tex.tpage;
+	  g_m2.clut_id = g_m2tex.clut;
         }
         printf("[MESH] vtxcount=%d\n", g_m2.vertex_count);
       } else {
@@ -1049,9 +1059,9 @@ int main(int argc, const char **argv)
 	  R_render_push_mesh((Render_Command_Mesh) {
 	    .position = { (j * 200 - 240) * ONE + isin(e) * 100, ONE * 20, ONE * (40 + 150 * i) },
 	    /* .position = { ONE * 200, 0, 0 }, */
-	    .scale = { ONE, ONE, ONE },
+	    .scale = { ONE/2, ONE/2, ONE/2 },
 	    .rotation = { 1024, 0, 1024*3, 0 },
-	    .mesh = &g_m1
+	    .mesh = &g_m2
 	  });
 	}
       }
@@ -1070,7 +1080,7 @@ int main(int argc, const char **argv)
 	.position = scene.player_position,
 	.scale = { ONE/4, ONE/4, ONE/4 },
 	.rotation = { 0, 0, 0, 0 },
-	.mesh = &g_testcube
+	.mesh = &g_m1
       });
       e += (4096/120) * frame_divisor;
     }

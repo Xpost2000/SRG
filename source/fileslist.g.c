@@ -23,6 +23,7 @@ const char* file_strings_table[] =
     "\\RES\\LOGO.TIM",
     "\\RES\\M1.BIN",
     "\\RES\\M2.BIN",
+    "\\RES\\M2TEX.TIM",
     "\\RES\\SAVICO.TIM",
     "\\SYSTEM.CNF"
 };
@@ -30,6 +31,7 @@ const char* file_strings_table[] =
 
 uint16_t texture_ordered_file_id_table[] = 
 {
+    FIDX__RES_M2TEX_TIM,
     FIDX__RES_FONT2_SRGFNT,
     FIDX__RES_LOGO_TIM,
     FIDX__RES_FONT1_SRGFNT,

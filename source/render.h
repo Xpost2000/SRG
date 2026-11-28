@@ -63,6 +63,7 @@ struct UVVECTOR {
 struct Render_Mesh {
   uint16_t vertex_count;
   uint16_t tpage_id;
+  uint16_t clut_id;
 
   //
   // TODO(jerry): I don't want these to be SVECTORs
