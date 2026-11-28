@@ -183,27 +183,6 @@ void R_render_end_frame(void);
 //
 
 void render_initialize(void);
-void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, int z);
-
-//
-// source is in texels, relative to the top left of the texture. SPRT cannot
-// scale or rotate, it copies texels 1:1.
-//
-void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 position, Render_Color color, int z);
-
-//
-// The font must have been uploaded and told where it went with
-// font_set_vram_information. '\n' starts a new line.
-//
-void render_font_text(Font* font, Vector2 position, const char* text, Render_Color color, int z);
-
-//
-// Debug only: goes through FntSort and the SDK's font. Use render_font_text for
-// anything a player is meant to see.
-//
-void render_text(int x, int y, int z, const char* text);
-
-void         render_end_frame(void);
 Render_Stats render_get_stats(void);
 
 #endif

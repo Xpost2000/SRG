@@ -574,7 +574,7 @@ static uint8_t R_point_clip(int x, int y)
   return outside_of;
 }
 
-static inline int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
+static inline int R_triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -588,50 +588,9 @@ static inline int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
     return 1;
   }
 
-  clip0  = R_point_clip(triangle->x0, triangle->y0);
-  clip1  = R_point_clip(triangle->x1, triangle->y1);
-  clip2  = R_point_clip(triangle->x2, triangle->y2);
-
-  clip01 = clip0 & clip1;
-  clip12 = clip1 & clip2;
-  clip20 = clip2 & clip0;
-
-  if (clip0 & clip1 & clip2) {
-    return 1;
-  }
-
-  if (clip01 == 0) {
-    return 0;
-  }
-
-  if (clip12 == 0) {
-    return 0;
-  }
-
-  if (clip20 == 0) {
-    return 0;
-  }
-
-  return 1;
-}
-
-static inline int R_triangle_clip_gt3(POLY_GT3* triangle, int avg_z)
-{
-  uint8_t clip0;
-  uint8_t clip1;
-  uint8_t clip2;
-
-  uint8_t clip01;
-  uint8_t clip12;
-  uint8_t clip20;
-
-  if (avg_z < 0 || avg_z >= RENDER_OT_LENGTH) {
-    return 1;
-  }
-
-  clip0  = R_point_clip(triangle->x0, triangle->y0);
-  clip1  = R_point_clip(triangle->x1, triangle->y1);
-  clip2  = R_point_clip(triangle->x2, triangle->y2);
+  clip0  = R_point_clip(a->vx, a->vy);
+  clip1  = R_point_clip(b->vx, b->vy);
+  clip2  = R_point_clip(c->vx, c->vy);
 
   clip01 = clip0 & clip1;
   clip12 = clip1 & clip2;
@@ -680,7 +639,7 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
     setPolyG3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
-    if (R_triangle_clip_g3(triangle, z)) {
+    if (R_triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
       continue;
     }
 
@@ -728,7 +687,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     triangle->tpage = mesh->tpage_id;
     triangle->clut = mesh->clut_id;
 
-    if (R_triangle_clip_gt3(triangle, z)) {
+    if (R_triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
       continue;
     }
 
@@ -870,4 +829,6 @@ void R_render_end_frame(void)
     } break;
     }
   }
+
+  render_end_frame();
 }

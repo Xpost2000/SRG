@@ -662,7 +662,10 @@ static void draw_pad_debug_line(int pad_index, int y)
     }
   }
 
-  render_text(8, y, 0, line);
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 8, .position.y = y,
+    .text = line,
+  });
 }
 
 //
@@ -676,14 +679,24 @@ static void draw_help_overlay(int pad_index)
   char         line[64];
   int          y = 62;
 
-  render_tile(16, 56, 288, 172, 0, 0, 0, 2);
+  R_render_push_quad((Render_Command_Quad) {
+    .destination = (Rectangle32) {16, 56, 288, 172},
+    .color = {0, 0, 0},
+    .z = 2,
+  });
   sprintf(line, "P%d BINDINGS (LAYOUT %c)", pad_index + 1, schema_letter(schema));
-  render_text(24, y, 0, line);
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 24, .position.y = y,
+    .text = line,
+  });
   y += 12;
 
   for (int action = INPUT_ACTION_MOVE_UP; action < INPUT_ACTION_COUNT; ++action, y += 9) {
     sprintf(line, "%-8s %s", g_action_labels[action], input_action_button_name(schema, action));
-    render_text(24, y, 0, line);
+    R_render_push_text((Render_Command_Text) {
+      .position.x = 24, .position.y = y,
+      .text = line,
+    });
   }
 }
 
@@ -693,16 +706,40 @@ static void draw_box(Test_Scene* scene)
   Rectangle32    b     = scene->box;
 
   if (scene->box_outline) {
-    render_tile(b.x,           b.y,           b.w, 2,   color[0], color[1], color[2], 1);
-    render_tile(b.x,           b.y + b.h - 2, b.w, 2,   color[0], color[1], color[2], 1);
-    render_tile(b.x,           b.y,           2,   b.h, color[0], color[1], color[2], 1);
-    render_tile(b.x + b.w - 2, b.y,           2,   b.h, color[0], color[1], color[2], 1);
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {b.x, b.y, b.w, 2},
+      .color = {color[0], color[1], color[2]},
+      .z = 1,
+    });
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {b.x, b.y + b.h - 2, b.w, 2},
+      .color = {color[0], color[1], color[2]},
+      .z = 1,
+    });
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {b.x, b.y, 2, b.h},
+      .color = {color[0], color[1], color[2]},
+      .z = 1,
+    });
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {b.x + b.w - 2, b.y, 2, b.h},
+      .color = {color[0], color[1], color[2]},
+      .z = 1,
+    });
   } else {
-    render_tile(b.x, b.y, b.w, b.h, color[0], color[1], color[2], 1);
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = b,
+      .color = {color[0], color[1], color[2]},
+      .z = 1,
+    });
   }
 
   for (int i = 0; i < scene->marker_count; ++i) {
-    render_tile(scene->markers[i].x, scene->markers[i].y, MARKER_SIZE, MARKER_SIZE, 200, 200, 200, 3);
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {scene->markers[i].x, scene->markers[i].y, MARKER_SIZE, MARKER_SIZE},
+      .color = {200, 200, 200},
+      .z = 3,
+    });
   }
 }
 
@@ -711,7 +748,11 @@ static void draw_menu(Test_Scene* scene)
   char line[64];
   int  y = 116;
 
-  render_tile(52, 104, 216, 116, 0, 0, 0, 2);
+  R_render_push_quad((Render_Command_Quad) {
+    .destination = (Rectangle32) {52, 104, 216, 116},
+    .color = {0, 0, 0},
+    .z = 2,
+  });
 
   for (int item = 0; item < MENU_ITEM_COUNT; ++item, y += 12) {
     char cursor = item == scene->menu_cursor ? '>' : ' ';
@@ -724,10 +765,21 @@ static void draw_menu(Test_Scene* scene)
     } else {
       sprintf(line, "%c %s", cursor, g_menu_labels[item]);
     }
-    render_text(64, y, 0, line);
+    R_render_push_text((Render_Command_Text) {
+      .position.x = 64, .position.y = y,
+      .text = line,
+    });
   }
-  render_text(64, y + 8,  0, "CONFIRM/LEFT/RIGHT: CHANGE");
-  render_text(64, y + 18, 0, "CANCEL OR MENU: BACK TO GAME");
+
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 64, .position.y = y + 8,
+    .text = "CONFIRM/LEFT/RIGHT: CHANGE",
+  });
+
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 64, .position.y = y + 18,
+    .text = "CANCEL OR MENU: BACK TO GAME",
+  });
 }
 
 static void draw_logo(Test_Scene* scene)
@@ -739,8 +791,20 @@ static void draw_logo(Test_Scene* scene)
   caption_position.x = scene->logo_position.x + (g_logo.width - caption_size.x) / 2;
   caption_position.y = scene->logo_position.y + g_logo.height + LOGO_CAPTION_GAP;
 
-  render_sprite(&g_logo, (Rectangle32) {0, 0, g_logo.width, g_logo.height}, scene->logo_position, color, LOGO_Z);
-  render_font_text(&g_font1, caption_position, LOGO_CAPTION, color, LOGO_Z);
+  R_render_push_quad((Render_Command_Quad) {
+    .texture = &g_logo, 
+    .source = (Rectangle32) {0, 0, g_logo.width, g_logo.height},
+    .position = scene->logo_position,
+    .color = color,
+    .z = LOGO_Z,
+  });
+
+  R_render_push_text((Render_Command_Text) {
+    .font = &g_font1, .position = caption_position,
+    .color = color,
+    .text = LOGO_CAPTION,
+    .z = LOGO_Z,
+  });
 }
 
 //
@@ -752,10 +816,15 @@ static void draw_render_stress(void)
   int i;
 
   for (i = 0; i < RENDER_STRESS_TILE_COUNT; ++i) {
-    render_tile((i * 7)  % (RENDER_SCREEN_WIDTH  - RENDER_STRESS_TILE_SIZE),
-                (i * 13) % (RENDER_SCREEN_HEIGHT - RENDER_STRESS_TILE_SIZE),
-                RENDER_STRESS_TILE_SIZE, RENDER_STRESS_TILE_SIZE,
-                i & 0x7F, (i * 3) & 0x7F, (i * 5) & 0x7F, RENDER_2D_OT_LENGTH - 1);
+    R_render_push_quad((Render_Command_Quad) {
+      .destination = (Rectangle32) {
+	(i * 7)  % (RENDER_SCREEN_WIDTH  - RENDER_STRESS_TILE_SIZE),
+	(i * 13) % (RENDER_SCREEN_HEIGHT - RENDER_STRESS_TILE_SIZE),
+	RENDER_STRESS_TILE_SIZE, RENDER_STRESS_TILE_SIZE,
+      },
+      .color = (Render_Color) { i & 0x7F, (i * 3) & 0x7F, (i * 5) & 0x7F },
+      .z = RENDER_2D_OT_LENGTH - 1,
+    });
   }
 }
 
@@ -772,27 +841,49 @@ static void scene_draw(Test_Scene* scene)
   draw_box(scene);
 
   sprintf(line, "2D PEAK: %d, FLUSH: %d, ANG: %d", stats.packets_2d_peak, stats.flushes_last_frame, d);
-  render_text(8, 8, 0, line);
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 8, .position.y = 8,
+    .text = line,
+  });
 
   draw_pad_debug_line(P1_PAD, 20);
   draw_pad_debug_line(P2_PAD, 30);
 
-  render_text(8, 44, 0, scene->status);
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 8, .position.y = 44,
+    .text = scene->status,
+  });
 
-  render_text(8, 54, 0, audio_music_is_playing() ? "MUSIC ON" : "MUSIC OFF  (PAUSE > MUSIC)");
+  R_render_push_text((Render_Command_Text) {
+    .position.x = 8, .position.y = 54,
+    .text = audio_music_is_playing() ? "MUSIC ON" : "MUSIC OFF  (PAUSE > MUSIC)",
+  });
 
   if (scene->mode == SCENE_MODE_MENU) {
     draw_menu(scene);
   } else if (input_action_held(P1_PAD, INPUT_ACTION_HELP)) {
     draw_help_overlay(P1_PAD);
   } else {
-    render_text(8, 220, 0, "HOLD HELP FOR BINDINGS   PAUSE FOR MENU");
+    R_render_push_text((Render_Command_Text) {
+      .position.x = 8, .position.y = 220,
+      .text = "HOLD HELP FOR BINDINGS   PAUSE FOR MENU", 
+    });
   }
 
   {
     int y = 216 - 2 * g_font2.glyph_height - g_font1.glyph_height;
-    render_font_text(&g_font1, (Vector2) {8, y}, "HI SRG TEAM", (Render_Color) {128, 128, 128}, 0);
-    render_font_text(&g_font2, (Vector2) {8, y + g_font1.glyph_height}, "Another Font,\nOh man!", (Render_Color) {128, 128, 128}, 0);
+
+    R_render_push_text((Render_Command_Text) {
+      .font = &g_font1, .position = (Vector2) {8, y},
+      .color = (Render_Color) {128, 128, 128},
+      .text = "HI SRG TEAM",
+    });
+
+    R_render_push_text((Render_Command_Text) {
+      .font = &g_font2, .position = (Vector2) {8, y + g_font1.glyph_height},
+      .color = (Render_Color) {128, 128, 128},
+      .text = "Another Font,\nOh man!",
+    });
   }
 }
 
@@ -1085,12 +1176,11 @@ int main(int argc, const char **argv)
       e += (4096/120) * frame_divisor;
     }
 
-    R_render_end_frame();
     scene_draw(&scene);
 
     input_pad_frame();
     last_vblank = VSync(-1);
-    render_end_frame();
+    R_render_end_frame();
   }
 
   return 0;
