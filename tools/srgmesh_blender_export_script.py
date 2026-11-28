@@ -62,12 +62,12 @@ def extract_vertex_data_tuple(l):
     return (position, normal, uv);
 
 #
-# The setup for this to work is that the materials
+# The setup for this to work is that the first material
 # need to have a material using "Diffuse BSDF" with color set to the texture.
 # annoying, but eh.
 #
-def get_texture_image_from_material(material_name):
-    material = bpy.data.materials[material_name];
+def get_texture_image_from_material(obj):
+    material = obj.materials[0];
     image    = None;
     for node in material.node_tree.nodes:
         if node.type == "BSDF_DIFFUSE":
@@ -91,6 +91,7 @@ def get_best_bpp(count):
     return 16;
 
 def invoke_image2tim(image, outfile, bpp):
+    print("writing outpath", str(outfile))
     subprocess.run(
         [
             str(toolchain_path / "bin" / "img2tim.exe"),
@@ -109,7 +110,7 @@ def invoke_image2tim(image, outfile, bpp):
 #  SVECTOR* colors;
 #};
 
-image = get_texture_image_from_material("tex");
+image = get_texture_image_from_material(obj);
 print(Path.cwd());
 if image is not None:
     color_count = get_color_count(image);
