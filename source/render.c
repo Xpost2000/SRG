@@ -358,7 +358,7 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
   // That only works if the run cannot be split, which is why it reserves all of
   // it at once.
   //
-  _render_2d_reserve(sizeof(SPRT) * string_length + sizeof(DR_TPAGE));
+  _render_flush_if_overflowing(sizeof(SPRT) * string_length + sizeof(DR_TPAGE));
 
   mode   = font->tim.flags & VRAM_TIM_MODE_MASK;
   base_u = vram_tpage_u(font->tim.image.x, mode);
