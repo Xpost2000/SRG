@@ -16,8 +16,6 @@
 // holds a full screen of text with room for panels. Going over is not fatal,
 // see _render_flush.
 //
-#define RENDER_2D_PACKET_BUFFER_SIZE (1024 * 24)
-#define TRI_RENDER_PACKET_BUFFER_SIZE (5000)
 #define MAX_RENDER_COMMANDS       (8192)
 
 typedef enum Clip_Edge_Result Clip_Edge_Result;
@@ -59,14 +57,12 @@ typedef struct Render_Buffer {
   DRAWENV       draw_environment;
   uint32_t      ordering_table[RENDER_OT_LENGTH];
   uint32_t      ordering_table_2d[RENDER_2D_OT_LENGTH];
-  Memory_Arena* packets_2d;
-  uint8_t       packets_2d_memory[RENDER_2D_PACKET_BUFFER_SIZE] __attribute__((aligned(4)));
-  uint8_t       tri_packets[TRI_RENDER_PACKET_BUFFER_SIZE * sizeof(POLY_G3)];
+  uint8_t       packets_memory[Kilobyte(100)];
+  Memory_Arena* packets;
 } Render_Buffer;
 
 static Render_Buffer g_buffers[2];
 static int           g_active_buffer;
-static uint8_t*      g_next_packet2;
 static int           g_frame_flush_count;
 static Render_Stats  g_stats;
 
@@ -121,7 +117,7 @@ static void _render_reset_tables(Render_Buffer* buffer)
 
 static void _render_record_packet_peak(Render_Buffer* buffer)
 {
-  g_stats.packets_2d_peak = max((int) memory_arena_get_used(buffer->packets_2d), g_stats.packets_2d_peak);
+  g_stats.packets_2d_peak = max((int) memory_arena_get_used(buffer->packets), g_stats.packets_2d_peak);
 }
 
 //
@@ -200,11 +196,9 @@ void render_initialize(void)
   //
   FntLoad(960, 0);
 
-  g_buffers[0].packets_2d = memory_arena_create("render-2d-0", g_buffers[0].packets_2d_memory, RENDER_2D_PACKET_BUFFER_SIZE);
-  g_buffers[1].packets_2d = memory_arena_create("render-2d-1", g_buffers[1].packets_2d_memory, RENDER_2D_PACKET_BUFFER_SIZE);
-
+  g_buffers[0].packets = memory_arena_create("render-pkts-0", g_buffers[0].packets_memory, Kilobyte(100));
+  g_buffers[1].packets = memory_arena_create("render-pkts-1", g_buffers[1].packets_memory, Kilobyte(100));
   g_active_buffer = 0;
-  g_next_packet2   = g_buffers[0].tri_packets;
   _render_reset_tables(&g_buffers[0]);
 
   //
@@ -222,12 +216,6 @@ void render_initialize(void)
   gte_SetGeomScreen(RENDER_SCREEN_WIDTH/2);
   gte_SetBackColor(32, 32, 32);
 
-  for (int i = 0; i < TRI_RENDER_PACKET_BUFFER_SIZE; ++i) {
-    POLY_G3* g = &g_buffers[0].tri_packets[i * sizeof(POLY_G3)];
-    POLY_G3* g1 = &g_buffers[1].tri_packets[i * sizeof(POLY_G3)];
-    setPolyG3(g);
-    setPolyG3(g1);
-  }
 }
 
 //
@@ -240,11 +228,9 @@ static void _sort_primitive(int z, void* prim)
   addPrim(&buffer->ordering_table[z], prim);
 }
 
-void* _alloc_primitive2(void)
+uint8_t* allocate_primitive(uint32_t primitive_size)
 {
-  uint8_t*       primitive = g_next_packet2;
-  g_next_packet2 += sizeof(POLY_G3);
-  return (void*) primitive;
+  return memory_arena_push_no_clear(g_buffers[g_active_buffer].packets, primitive_size);
 }
 
 //
@@ -292,7 +278,7 @@ static void _render_flush(void)
 
   _render_record_packet_peak(buffer);
   _render_reset_tables(buffer);
-  memory_arena_reset(buffer->packets_2d);
+  memory_arena_reset(buffer->packets);
   g_frame_flush_count++;
 }
 
@@ -303,7 +289,7 @@ static void _render_flush(void)
 //
 static void _render_2d_reserve(int bytes)
 {
-  Memory_Arena* arena = g_buffers[g_active_buffer].packets_2d;
+  Memory_Arena* arena = g_buffers[g_active_buffer].packets;
 
   assert(bytes < arena->capacity && "[RENDER] One 2D draw call is bigger than the whole packet buffer.");
 
@@ -315,7 +301,7 @@ static void _render_2d_reserve(int bytes)
 
 static void* _render_2d_alloc(size_t size)
 {
-  return memory_arena_push_no_clear(g_buffers[g_active_buffer].packets_2d, size);
+  return allocate_primitive(size);
 }
 
 //
@@ -464,7 +450,7 @@ void render_text(int x, int y, int z, const char* text)
   _render_2d_reserve(sizeof(SPRT_8) * strlen(text) + sizeof(DR_TPAGE));
 
   buffer        = &g_buffers[g_active_buffer];
-  arena         = buffer->packets_2d;
+  arena         = buffer->packets;
   packets_start = arena->memory + memory_arena_get_cursor(arena);
 
   assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
@@ -513,8 +499,7 @@ void render_end_frame(void)
   // Flip. The buffer we were displaying is now free to build into.
   //
   g_active_buffer ^= 1;
-  g_next_packet2    = display_buffer->tri_packets;
-  memory_arena_reset(display_buffer->packets_2d);
+  memory_arena_reset(display_buffer->packets);
   _render_reset_tables(display_buffer);
 }
 
@@ -568,7 +553,48 @@ static uint8_t R_point_clip(int x, int y)
   return outside_of;
 }
 
-static int R_triangle_clip(POLY_G3* triangle, int avg_z)
+static int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
+{
+  uint8_t clip0;
+  uint8_t clip1;
+  uint8_t clip2;
+
+  uint8_t clip01;
+  uint8_t clip12;
+  uint8_t clip20;
+
+  if (avg_z < 0 || avg_z >= RENDER_OT_LENGTH) {
+    return 1;
+  }
+
+  clip0  = R_point_clip(triangle->x0, triangle->y0);
+  clip1  = R_point_clip(triangle->x1, triangle->y1);
+  clip2  = R_point_clip(triangle->x2, triangle->y2);
+
+  clip01 = clip0 & clip1;
+  clip12 = clip1 & clip2;
+  clip20 = clip2 & clip0;
+
+  if (clip0 & clip1 & clip2) {
+    return 1;
+  }
+
+  if (clip01 == 0) {
+    return 0;
+  }
+
+  if (clip12 == 0) {
+    return 0;
+  }
+
+  if (clip20 == 0) {
+    return 0;
+  }
+
+  return 1;
+}
+
+static int R_triangle_clip_gt3(POLY_GT3* triangle, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -611,10 +637,10 @@ static int R_triangle_clip(POLY_G3* triangle, int avg_z)
 
 static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
 {
-  Render_Mesh*		mesh;
-  POLY_G3*		triangle;  
+    POLY_G3*		triangle;  
   int			z;
-  Render_Buffer*	buffer = &g_buffers[g_active_buffer];
+  int			i;
+  Render_Mesh*	mesh = mesh_command->mesh;
 
   for (i = 0; i < mesh->vertex_count; i+=3) {
     gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
@@ -629,10 +655,11 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
     gte_avsz3_b();
     gte_stotz(&z);
 
-    triangle = _alloc_primitive2();
+    triangle = (POLY_G3*) allocate_primitive(sizeof(POLY_G3));
+    setPolyG3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
-    if (R_triangle_clip(triangle, z)) {
+    if (R_triangle_clip_g3(triangle, z)) {
       continue;
     }
 
@@ -655,10 +682,10 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
 
 static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
 {
-  Render_Mesh*		mesh;
-  POLY_GT3*		triangle;  
+    POLY_GT3*		triangle;  
   int			z;
-  Render_Buffer*	buffer = &g_buffers[g_active_buffer];
+  int			i;
+  Render_Mesh*	mesh = mesh_command->mesh;
 
   for (i = 0; i < mesh->vertex_count; i+=3) {
     gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
@@ -673,10 +700,11 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     gte_avsz3_b();
     gte_stotz(&z);
 
-    triangle = _alloc_primitive2();
+    triangle = (POLY_GT3*) allocate_primitive(sizeof(POLY_GT3));
+    setPolyGT3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
-    if (R_triangle_clip(triangle, z)) {
+    if (R_triangle_clip_gt3(triangle, z)) {
       continue;
     }
 
@@ -688,9 +716,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
     setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
 
-    setUV0(triangle,    mesh->uvs[i].u, mesh->uvs[i].v);
-    setUV1(triangle,  mesh->uvs[i+1].u, mesh->uvs[i+1].v);
-    setUV2(triangle,  mesh->uvs[i+2].u, mesh->uvs[i+2].v);
+    setUV3(triangle, mesh->uvs[i].u, mesh->uvs[i].v, mesh->uvs[i+1].u, mesh->uvs[i+1].v, mesh->uvs[i+2].u, mesh->uvs[i+2].v);
 
     gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
     gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
