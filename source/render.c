@@ -535,12 +535,31 @@ void R_render_new_frame(void)
 void R_render_push_mesh(Render_Command_Mesh mesh)
 {
   Render_Command* command;
-
   assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
   command = &g_render_commands[g_render_command_count++];
 
   command->type = RENDER_COMMAND_MESH;
   command->mesh = mesh;
+}
+
+void R_render_push_quad(Render_Command_Quad quad)
+{
+  Render_Command* command;
+  assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
+  command = &g_render_commands[g_render_command_count++];
+
+  command->type = RENDER_COMMAND_QUAD;
+  command->quad = quad;
+}
+
+void R_render_push_text(Render_Command_Text text)
+{
+  Render_Command* command;
+  assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
+  command = &g_render_commands[g_render_command_count++];
+
+  command->type = RENDER_COMMAND_TEXT;
+  command->text = text;
 }
 
 static uint8_t R_point_clip(int x, int y)

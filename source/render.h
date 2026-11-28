@@ -38,16 +38,20 @@
 typedef struct Render_Mesh         Render_Mesh;
 typedef struct Render_Command      Render_Command;
 typedef struct Render_Command_Mesh Render_Command_Mesh;
-/* typedef struct Render_Command_Quad Render_Command_Quad; */
+typedef struct Render_Command_Quad Render_Command_Quad;
+typedef struct Render_Command_Text Render_Command_Text;
 typedef struct Render_Color        Render_Color;
 typedef struct Render_Stats        Render_Stats;
 
+typedef struct UVVECTOR UVVECTOR;
+
 enum Render_Command_Type {
   RENDER_COMMAND_MESH,
+  RENDER_COMMAND_QUAD,
+  RENDER_COMMAND_TEXT,
   RENDER_COMMAND_COUNT,
 };
 
-typedef struct UVVECTOR UVVECTOR;
 struct UVVECTOR {
   uint8_t u;
   uint8_t v;
@@ -93,30 +97,46 @@ struct Render_Mesh {
   UVVECTOR* uvs;
 };
 
+//
+// PSX supports over-bright if the value of a channel is > 128
+//
+struct Render_Color {
+  uint8_t r;
+  uint8_t g;
+  uint8_t b;
+};
+
 struct Render_Command_Mesh {
-  VECTOR position;
-  VECTOR scale;
-  SVECTOR rotation;
+  VECTOR       position;
+  VECTOR       scale;
+  SVECTOR      rotation;
+  int          ground; // 1 = floor/terrain: drawn behind every other mesh, see render.c
   Render_Mesh* mesh;
-  int ground; // 1 = floor/terrain: drawn behind every other mesh, see render.c
+};
+
+struct Render_Command_Quad {
+  Vector2       position;
+  Render_Color  color;
+  int           z;
+  Rectangle32   source;
+  Vram_Texture* texture;
+};
+
+struct Render_Command_Text {
+  Vector2       position;
+  Render_Color  color;
+  int           z;
+  const char*   text;
+  Font*         font;
 };
 
 struct Render_Command {
   uint8_t type;
   union {
     Render_Command_Mesh mesh;
-    /* Render_Command_Quad quad; */
+    Render_Command_Quad quad;
+    Render_Command_Text text;
   };
-};
-
-//
-// Textured primitives multiply the texture by this colour with 128 as 1.0, so
-// (128, 128, 128) draws a texture unchanged and 255 is double brightness.
-//
-struct Render_Color {
-  uint8_t r;
-  uint8_t g;
-  uint8_t b;
 };
 
 struct Render_Stats {
@@ -132,6 +152,8 @@ struct Render_Stats {
 // Pushing rendering commands
 //
 void R_render_push_mesh(Render_Command_Mesh mesh);
+void R_render_push_quad(Render_Command_Quad quad);
+void R_render_push_text(Render_Command_Text text);
 
 //
 // Where the 3D is seen from. position is 20.12 (ONE = 1 world unit), rotation
