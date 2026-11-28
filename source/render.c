@@ -535,100 +535,67 @@ static inline int triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
   return 1;
 }
 
-static void render_untextured_mesh(Render_Command_Mesh* mesh_command)
-{
-  POLY_G3*		triangle;  
-  int			z;
-  int			i;
-  Render_Mesh*	mesh = mesh_command->mesh;
-
-  for (i = 0; i < mesh->vertex_count; i+=3) {
-    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
-    gte_rtpt_b();
-    gte_nclip_b();
-    gte_stopz(&z);
-
-    if ((z >= 0)) {
-      continue;
-    }
-
-    gte_avsz3_b();
-    gte_stotz(&z);
-
-    _render_flush_if_overflowing(sizeof(POLY_G3));
-    triangle = (POLY_G3*) allocate_primitive(sizeof(POLY_G3));
-
-    setPolyG3(triangle);
-    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
-
-    if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
-      continue;
-    }
-
-    if (mesh_command->ground) {
-      z = RENDER_OT_LENGTH - 1;
-    }
-
-    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
-    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
-    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
-
-    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
-    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
-    gte_nct_b();
-    gte_strgb3_g3(triangle);
-
-    _sort_primitive(z, triangle);
-  }
+#define DEFINE_MESH_DRAW_ROUTINE(prim_tri_type, init_tag, store_color_routine, name, color_assignments, extra_assignments) \
+static void name(Render_Command_Mesh* mesh_command) \
+{ \
+prim_tri_type*	triangle;   \
+int			z; \
+int			i; \
+Render_Mesh*		mesh = mesh_command->mesh; \
+for (i = 0; i < mesh->vertex_count; i+=3) { \
+gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]); \
+gte_rtpt_b(); \
+gte_nclip_b(); \
+gte_stopz(&z); \
+if ((z >= 0)) { \
+continue; \
+} \
+gte_avsz3_b(); \
+gte_stotz(&z); \
+_render_flush_if_overflowing(sizeof(*triangle)); \
+triangle = (typeof(triangle)*) allocate_primitive(sizeof(*triangle)); \
+init_tag(triangle); \
+gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2); \
+if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) { \
+continue; \
+} \
+if (mesh_command->ground) { \
+z = RENDER_OT_LENGTH - 1; \
+} \
+color_assignments(triangle, mesh); \
+gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]); \
+gte_nct_b(); \
+store_color_routine(triangle); \
+extra_assignments(triangle, mesh); \
+_sort_primitive(z, triangle); \
+} \
 }
 
-static void render_textured_mesh(Render_Command_Mesh* mesh_command)
-{
-  POLY_GT3*		triangle;  
-  int			z;
-  int			i;
-  Render_Mesh*	mesh = mesh_command->mesh;
+#define G_ASSIGNMENTS(triangle, mesh) do { \
+setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz); \
+setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz); \
+setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz); \
+gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0); \
+} while (0)
+#define F_ASSIGNMENTS(triangle, mesh) do { \
+setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz); \
+gte_ldrgb(&triangle->r0); \
+} while (0)
+#define TEXTURED_EXTRA_ASSIGNMENTS(triangle, mesh)  do { \
+setUV3(triangle, mesh->uvs[i].u, mesh->uvs[i].v, mesh->uvs[i+1].u, mesh->uvs[i+1].v, mesh->uvs[i+2].u, mesh->uvs[i+2].v); \
+triangle->tpage = mesh->tpage_id; \
+triangle->clut = mesh->clut_id; \
+} while (0)
 
-  for (i = 0; i < mesh->vertex_count; i+=3) {
-    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
-    gte_rtpt_b();
-    gte_nclip_b();
-    gte_stopz(&z);
+DEFINE_MESH_DRAW_ROUTINE(POLY_GT3, setPolyGT3, gte_strgb3_gt3, render_textured_mesh, G_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_FT3, setPolyFT3, gte_strgb, render_textured_mesh_flat, F_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_G3,  setPolyG3,  gte_strgb3_g3,  render_untextured_mesh, G_ASSIGNMENTS, );
+DEFINE_MESH_DRAW_ROUTINE(POLY_F3,  setPolyF3,  gte_strgb,  render_untextured_mesh_flat, F_ASSIGNMENTS, );
 
-    if ((z >= 0)) {
-      continue;
-    }
-
-    gte_avsz3_b();
-    gte_stotz(&z);
-
-    _render_flush_if_overflowing(sizeof(POLY_GT3));
-    triangle = (POLY_GT3*) allocate_primitive(sizeof(POLY_GT3));
-
-    setPolyGT3(triangle);
-    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
-
-    triangle->tpage = mesh->tpage_id;
-    triangle->clut = mesh->clut_id;
-
-    if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
-      continue;
-    }
-
-    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
-    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
-    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
-
-    setUV3(triangle, mesh->uvs[i].u, mesh->uvs[i].v, mesh->uvs[i+1].u, mesh->uvs[i+1].v, mesh->uvs[i+2].u, mesh->uvs[i+2].v);
-
-    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
-    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
-    gte_nct_b();
-    gte_strgb3_gt3(triangle);
-
-    _sort_primitive(z, triangle);
-  }
-}
+#undef G_ASSIGNMENTS
+#undef F_ASSIGNMENTS
+#undef TEXTURED_EXTRA_ASSIGNMENTS
+#undef DEFINE_MESH_DRAW_ROUTINE
 
 static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
 {
@@ -683,9 +650,17 @@ static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
   gte_SetTransMatrix(&xform_matrix);
 
   if (mesh->uvs != NULL) {
-    render_textured_mesh(mesh_command);
+    if (mesh->flat) {
+      render_textured_mesh_flat(mesh_command);
+    } else {
+      render_textured_mesh(mesh_command);
+    }
   } else {
-    render_untextured_mesh(mesh_command);
+    if (mesh->flat) {
+      render_untextured_mesh_flat(mesh_command);
+    } else {
+      render_untextured_mesh(mesh_command);
+    }
   }
 }
 

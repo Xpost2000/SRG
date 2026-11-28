@@ -67,6 +67,7 @@ struct Render_Mesh {
   uint16_t vertex_count;
   uint16_t tpage_id;
   uint16_t clut_id;
+  int32_t   flat;
 
   //
   // TODO(jerry): I don't want these to be SVECTORs
