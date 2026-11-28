@@ -111,6 +111,7 @@ struct Render_Command_Mesh {
   VECTOR       scale;
   SVECTOR      rotation;
   uint32_t     ground; // 1 = floor/terrain: drawn behind every other mesh, see render.c
+  int32_t   flat;
   Render_Mesh* mesh;
 };
 

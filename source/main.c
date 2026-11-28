@@ -1095,6 +1095,7 @@ int main(int argc, const char **argv)
 
 	  g_m2.tpage_id = g_m2tex.tpage;
 	  g_m2.clut_id = g_m2tex.clut;
+	  g_m2.flat = 1;
         }
         printf("[MESH] vtxcount=%d\n", g_m2.vertex_count);
       } else {
@@ -1152,7 +1153,7 @@ int main(int argc, const char **argv)
 	    /* .position = { ONE * 200, 0, 0 }, */
 	    .scale = { ONE/2, ONE/2, ONE/2 },
 	    .rotation = { 1024, 0, 1024*3, 0 },
-	    .mesh = &g_m2
+	    .mesh = &g_m2,
 	  });
 	}
       }

@@ -553,7 +553,7 @@ continue; \
 gte_avsz3_b(); \
 gte_stotz(&z); \
 _render_flush_if_overflowing(sizeof(*triangle)); \
-triangle = (typeof(triangle)*) allocate_primitive(sizeof(*triangle)); \
+triangle = (prim_tri_type*) allocate_primitive(sizeof(*triangle)); \
 init_tag(triangle); \
 gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2); \
 if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) { \
@@ -587,11 +587,14 @@ triangle->tpage = mesh->tpage_id; \
 triangle->clut = mesh->clut_id; \
 } while (0)
 
-DEFINE_MESH_DRAW_ROUTINE(POLY_GT3, setPolyGT3, gte_strgb3_gt3, render_textured_mesh, G_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
-DEFINE_MESH_DRAW_ROUTINE(POLY_FT3, setPolyFT3, gte_strgb, render_textured_mesh_flat, F_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
-DEFINE_MESH_DRAW_ROUTINE(POLY_G3,  setPolyG3,  gte_strgb3_g3,  render_untextured_mesh, G_ASSIGNMENTS, );
-DEFINE_MESH_DRAW_ROUTINE(POLY_F3,  setPolyF3,  gte_strgb,  render_untextured_mesh_flat, F_ASSIGNMENTS, );
+#define STORE_FLAT_COLOR(triangle) gte_strgb(&(triangle)->r0)
 
+DEFINE_MESH_DRAW_ROUTINE(POLY_GT3, setPolyGT3, gte_strgb3_gt3, render_textured_mesh, G_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_FT3, setPolyFT3, STORE_FLAT_COLOR, render_textured_mesh_flat, F_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_G3,  setPolyG3,  gte_strgb3_g3,  render_untextured_mesh, G_ASSIGNMENTS, );
+DEFINE_MESH_DRAW_ROUTINE(POLY_F3,  setPolyF3,  STORE_FLAT_COLOR,  render_untextured_mesh_flat, F_ASSIGNMENTS, );
+
+#undef STORE_FLAT_COLOR
 #undef G_ASSIGNMENTS
 #undef F_ASSIGNMENTS
 #undef TEXTURED_EXTRA_ASSIGNMENTS
