@@ -18,7 +18,7 @@
 //
 #define MAX_RENDER_COMMANDS       (8192)
 
-typedef enum Clip_Edge_Result Clip_Edge_Result;
+typedef enum Clip_Edge_Result		Clip_Edge_Result;
 
 enum Clip_Edge_Result {
   CLIP_EDGE_RESULT_NONE   = 0,
@@ -217,20 +217,23 @@ void render_initialize(void)
   gte_SetGeomOffset(RENDER_SCREEN_WIDTH/2, RENDER_SCREEN_HEIGHT/2);
   gte_SetGeomScreen(RENDER_SCREEN_WIDTH/2);
   gte_SetBackColor(32, 32, 32);
-
 }
 
-//
-// I hope these are inlined!
-//
-static void _sort_primitive(int z, void* prim)
+static void _sort_primitive_2d(int z, void* primitive)
+{
+  Render_Buffer* buffer = &g_buffers[g_active_buffer];
+  assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
+  addPrim(&buffer->ordering_table_2d[z], primitive);
+}
+
+static inline void _sort_primitive(int z, void* prim)
 {
   Render_Buffer* buffer    = &g_buffers[g_active_buffer];
   assert(z >= 0 && z < RENDER_OT_LENGTH && "[RENDER] z outside ordering table.");
   addPrim(&buffer->ordering_table[z], prim);
 }
 
-uint8_t* allocate_primitive(uint32_t primitive_size)
+static inline uint8_t* allocate_primitive(uint32_t primitive_size)
 {
   return memory_arena_push_no_clear(g_buffers[g_active_buffer].packets, primitive_size);
 }
@@ -301,27 +304,6 @@ static void _render_2d_reserve(int bytes)
   }
 }
 
-static void* _render_2d_alloc(size_t size)
-{
-  return allocate_primitive(size);
-}
-
-//
-// ClearOTagR builds a REVERSED table: the GPU is handed the LAST entry and
-// walks backwards, so higher z is processed (drawn) first and ends up behind
-// lower z.
-//
-// Within one z it is last-in-first-drawn, addPrim pushes onto the front of the
-// bucket. So a DR_TPAGE must be sorted AFTER the sprites that depend on it.
-//
-static void _render_2d_sort(int z, void* primitive)
-{
-  Render_Buffer* buffer = &g_buffers[g_active_buffer];
-
-  assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
-  addPrim(&buffer->ordering_table_2d[z], primitive);
-}
-
 void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, int z)
 {
   TILE* tile;
@@ -332,13 +314,13 @@ void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, in
   // TILE = untextured, flat-coloured, axis-aligned rectangle. The cheapest
   // primitive the GPU has.
   //
-  tile = (TILE*) _render_2d_alloc(sizeof(TILE));
+  tile = (TILE*) allocate_primitive(sizeof(TILE));
   setTile(tile);
   setXY0 (tile, x, y);
   setWH  (tile, w, h);
   setRGB0(tile, r, g, b);
 
-  _render_2d_sort(z, tile);
+  _sort_primitive_2d(z, tile);
 }
 
 //
@@ -356,8 +338,8 @@ void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 posi
 
   _render_2d_reserve(sizeof(SPRT) + sizeof(DR_TPAGE));
 
-  sprite = (SPRT*)     _render_2d_alloc(sizeof(SPRT));
-  tpage  = (DR_TPAGE*) _render_2d_alloc(sizeof(DR_TPAGE));
+  sprite = (SPRT*)     allocate_primitive(sizeof(SPRT));
+  tpage  = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
 
   setSprt(sprite);
   setXY0 (sprite, position.x, position.y);
@@ -368,8 +350,8 @@ void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 posi
 
   setDrawTPage(tpage, 0, 0, texture->tpage);
 
-  _render_2d_sort(z, sprite);
-  _render_2d_sort(z, tpage);
+  _sort_primitive_2d(z, sprite);
+  _sort_primitive_2d(z, tpage);
 }
 
 void render_font_text(Font* font, Vector2 position, const char* text, Render_Color color, int z)
@@ -418,7 +400,7 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
 
     if (font->glyphmap[character] != FONT_GLYPH_NONE) {
       Rectangle32 glyph_rect = font_get_glyph_rect(font, character);
-      SPRT*       glyph      = (SPRT*) _render_2d_alloc(sizeof(SPRT));
+      SPRT*       glyph      = (SPRT*) allocate_primitive(sizeof(SPRT));
 
       setSprt(glyph);
       setXY0 (glyph, cursor.x, cursor.y);
@@ -427,15 +409,15 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
       setRGB0(glyph, color.r, color.g, color.b);
       glyph->clut = clut;
 
-      _render_2d_sort(z, glyph);
+      _sort_primitive_2d(z, glyph);
     }
 
     cursor.x += font->glyph_width;
   }
 
-  tpage = (DR_TPAGE*) _render_2d_alloc(sizeof(DR_TPAGE));
+  tpage = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
   setDrawTPage(tpage, 0, 0, getTPage(mode, 0, font->tim.image.x, font->tim.image.y));
-  _render_2d_sort(z, tpage);
+  _sort_primitive_2d(z, tpage);
 }
 
 void render_text(int x, int y, int z, const char* text)
@@ -467,10 +449,6 @@ static void _render_present_frame(void)
   Render_Buffer* display_buffer;
   uint32_t*      table_head;
 
-  //
-  // Complete GPU drawing commands and
-  // wait on vblank / vsync
-  //
   DrawSync(0);
   VSync(0);
 
@@ -509,10 +487,6 @@ Render_Stats render_get_stats(void)
 {
   return g_stats;
 }
-
-//
-// NOTE(jerry): new rendering code
-//
 
 void render_set_camera(VECTOR position, SVECTOR rotation)
 {
@@ -615,7 +589,7 @@ static inline int triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
   return 1;
 }
 
-static void render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
+static void render_untextured_mesh(Render_Command_Mesh* mesh_command)
 {
     POLY_G3*		triangle;  
   int			z;
@@ -660,7 +634,7 @@ static void render_command_present_untextured_mesh(Render_Command_Mesh* mesh_com
   }
 }
 
-static void render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
+static void render_textured_mesh(Render_Command_Mesh* mesh_command)
 {
   POLY_GT3*		triangle;  
   int			z;
@@ -760,13 +734,13 @@ static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
   gte_SetTransMatrix(&xform_matrix);
 
   if (mesh->uvs != NULL) {
-    render_command_present_textured_mesh(mesh_command);
+    render_textured_mesh(mesh_command);
   } else {
-    render_command_present_untextured_mesh(mesh_command);
+    render_untextured_mesh(mesh_command);
   }
 }
 
-void render_command_present_text(Render_Command_Text* text_command)
+static void render_command_present_text(Render_Command_Text* text_command)
 {
   if (text_command->font) {
     render_font_text(text_command->font,
@@ -787,7 +761,7 @@ void render_command_present_text(Render_Command_Text* text_command)
   }
 }
 
-void render_command_present_quad(Render_Command_Quad* quad_command)
+static void render_command_present_quad(Render_Command_Quad* quad_command)
 {
   if (quad_command->texture) {
     render_sprite(quad_command->texture,
