@@ -78,8 +78,8 @@ static Render_Command g_render_commands[MAX_RENDER_COMMANDS];
 // A column of zeroes effectively disables the light source.
 MATRIX color_mtx = {
   ONE, 0, 0,	// Red
-  ONE, 0, ONE,	// Green
-  ONE, ONE, 0	// Blue
+  ONE, 0, 0,	// Green
+  ONE, 0, 0	// Blue
 };
 
 // Light matrix
@@ -88,9 +88,11 @@ MATRIX color_mtx = {
 MATRIX light_mtx = {
   /* X,  Y,  Z */
   /* 0 , -2048 , -2048, */
-  0 ,     0, -1,
-  -ONE	  , 0	  , 0,
-  ONE	  , ONE	  , 0
+  0 ,     -ONE, 0,
+  0, 0, 0,
+  0, 0, 0
+  /* -ONE	  , 	  , 0, */
+  /* ONE	  , ONE	  , 0 */
 };
 
 static MATRIX g_view = { {{ONE, 0, 0}, {0, ONE, 0}, {0, 0, ONE}}, {0, 0, 0} };
@@ -648,7 +650,7 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
     gte_nclip_b();
     gte_stopz(&z);
 
-    if ((z <= 0)) {
+    if ((z >= 0)) {
       continue;
     }
 
@@ -693,7 +695,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     gte_nclip_b();
     gte_stopz(&z);
 
-    if ((z <= 0)) {
+    if ((z >= 0)) {
       continue;
     }
 
@@ -709,10 +711,6 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
 
     if (R_triangle_clip_gt3(triangle, z)) {
       continue;
-    }
-
-    if (mesh_command->ground) {
-      z = RENDER_OT_LENGTH - 1;
     }
 
     setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
