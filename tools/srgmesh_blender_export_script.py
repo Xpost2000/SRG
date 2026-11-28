@@ -146,7 +146,7 @@ if True:
                 uv.x = round(uv.x);
                 uv.y = round(uv.y);
                 print("uv", uv);
-       #        write_SVECTOR(f, normal.x, normal.y, normal.z);
+                write_UVVECTOR(f, uv.x, uv.y);
             
     print("wrote", OUTPUT_FILE_NAME);
     print("vtx count", vertex_count);
