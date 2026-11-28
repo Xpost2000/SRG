@@ -553,7 +553,7 @@ static uint8_t R_point_clip(int x, int y)
   return outside_of;
 }
 
-static int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
+static inline int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -594,7 +594,7 @@ static int R_triangle_clip_g3(POLY_G3* triangle, int avg_z)
   return 1;
 }
 
-static int R_triangle_clip_gt3(POLY_GT3* triangle, int avg_z)
+static inline int R_triangle_clip_gt3(POLY_GT3* triangle, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -682,7 +682,7 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
 
 static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
 {
-    POLY_GT3*		triangle;  
+  POLY_GT3*		triangle;  
   int			z;
   int			i;
   Render_Mesh*	mesh = mesh_command->mesh;
