@@ -10,12 +10,6 @@
 #include <inline_c.h>
 
 #define RENDER_OT_LENGTH          (512)
-
-//
-// A screen packed with 9x9 glyphs is about 900 SPRTs at 20 bytes each, so this
-// holds a full screen of text with room for panels. Going over is not fatal,
-// see _render_flush.
-//
 #define MAX_RENDER_COMMANDS       (8192)
 
 typedef enum Clip_Edge_Result	Clip_Edge_Result;
@@ -243,46 +237,37 @@ static inline uint8_t* allocate_primitive(uint32_t primitive_size)
 // Submits everything built so far and empties the tables and packets, so that
 // running out of 2D packets costs a hitch instead of a crash.
 //
-// The frame timeline is what makes this awkward:
-//
-//   end of frame N-1:  screen -> region of N-2      GPU starts drawing N-1
-//   building frame N:  N's region IS what is on screen
-//
-// Two buffers alternate, so the region frame N draws into holds frame N-2,
-// which is the picture being scanned out while we build. Drawing there now
-// would be visible. So wait for N-1 to finish and show it, a little earlier than
-// _render_present_frame would have, which leaves N's region off-screen.
-//
-// DrawOTagEnv with isbg set clears the framebuffer, so only the first submission
-// of a frame may use it. Everything after continues on top with plain DrawOTag.
-//
 // NOTE:
 // A flush is a hard z boundary. Things drawn after one land on top of everything
 // before it, whatever their z. Only for emergencies, RENDER_2D_PACKET_BUFFER_SIZE
 // should be raised if the on-screen flush count is ever non-zero in normal play.
 //
-static void _render_flush(void)
+static void _render_flush(int middle_of_frame)
 {
   Render_Buffer* buffer = &g_buffers[g_active_buffer];
   Render_Buffer* shown  = &g_buffers[g_active_buffer ^ 1];
 
   DrawSync(0);
+  VSync(0);
 
+  //
+  // DrawOTagEnv with isbg set clears the framebuffer, so only the first submission
+  // of a frame may use it. Everything after continues on top with plain DrawOTag.
+  //
   if (g_frame_flush_count == 0) {
-    VSync(0);
     PutDispEnv(&shown->display_environment);
     DrawOTagEnv(&buffer->ordering_table[RENDER_OT_LENGTH - 1], &buffer->draw_environment);
   } else {
     DrawOTag(&buffer->ordering_table[RENDER_OT_LENGTH - 1]);
   }
 
-  //
-  // The GPU reads the packets as it goes, so they cannot be reused until it
-  // has finished.
-  //
-  DrawSync(0);
-
   _render_record_packet_peak(buffer);
+  if (middle_of_frame) {
+    DrawSync(0);
+  } else {
+    buffer = shown;
+  }
+
   _render_reset_tables(buffer);
   memory_arena_reset(buffer->packets);
   g_frame_flush_count++;
@@ -301,7 +286,7 @@ static void _render_2d_reserve(int bytes)
 
   if ((int) memory_arena_get_used(arena) + bytes >= arena->capacity) {
     _debugprintf("[RENDER] out of 2D packets, flushing.");
-    _render_flush();
+    _render_flush(1);
   }
 }
 
@@ -446,42 +431,11 @@ void render_text(int x, int y, int z, const char* text)
 
 static void _render_present_frame(void)
 {
-  Render_Buffer* draw_buffer;
-  Render_Buffer* display_buffer;
-  uint32_t*      table_head;
+  _render_flush(0);
 
-  DrawSync(0);
-  VSync(0);
-
-  draw_buffer    = &g_buffers[g_active_buffer];
-  display_buffer = &g_buffers[g_active_buffer ^ 1];
-  table_head     = &draw_buffer->ordering_table[RENDER_OT_LENGTH - 1];
-
-  //
-  // Show the frame the GPU just finished, then kick off drawing of the OT
-  // we built this frame. DrawOTagEnv applies the DRAWENV (clear colour,
-  // clip rect) and then walks the table from its last entry.
-  //
-  // If a flush happened the DRAWENV is already applied and has already cleared
-  // the screen, applying it again would erase the flushed work.
-  //
-  PutDispEnv(&display_buffer->display_environment);
-  if (g_frame_flush_count == 0) {
-    DrawOTagEnv(table_head, &draw_buffer->draw_environment);
-  } else {
-    DrawOTag(table_head);
-  }
-
-  _render_record_packet_peak(draw_buffer);
+  g_active_buffer ^= 1;
   g_stats.flushes_last_frame = g_frame_flush_count;
   g_frame_flush_count        = 0;
-
-  //
-  // Flip. The buffer we were displaying is now free to build into.
-  //
-  g_active_buffer ^= 1;
-  memory_arena_reset(display_buffer->packets);
-  _render_reset_tables(display_buffer);
 }
 
 Render_Stats render_get_stats(void)
