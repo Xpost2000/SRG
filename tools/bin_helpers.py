@@ -66,6 +66,13 @@ def write_SVECTOR(f, x, y, z):
     write_s16(f, y);
     write_s16(f, z);
     write_s16(f, 0);
+    
+def write_UVVECTOR(f, x, y):
+    u = int(x);
+    v = int(y);
+    
+    write_u8(f, u);
+    write_u8(f, v);
 
 def read_VECTOR(f):
     return (
@@ -81,6 +88,13 @@ def read_SVECTOR(f):
         read_s16(f, z),
         read_s16(f, 0)
     )
+
+def read_UVVECTOR(f):
+    return (
+        read_u8(f, x),
+        read_u8(f, y),
+    )
+
 
 # to read a full SRG font
 # read_SRGFONT_info(f); read_TIM_info(f);
