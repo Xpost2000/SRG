@@ -273,19 +273,12 @@ static void _render_flush(int middle_of_frame)
   g_frame_flush_count++;
 }
 
-//
-// Every 2D draw call reserves ALL of its bytes up front. A sprite and the
-// DR_TPAGE that selects its texture have to be submitted together, so a flush
-// is only allowed to happen in here, between draw calls.
-//
-static void _render_2d_reserve(int bytes)
+static void _render_flush_if_overflowing(int bytes)
 {
   Memory_Arena* arena = g_buffers[g_active_buffer].packets;
-
-  assert(bytes < arena->capacity && "[RENDER] One 2D draw call is bigger than the whole packet buffer.");
-
+  assert(bytes < arena->capacity && "[RENDER] One draw call is bigger than the whole packet buffer.");
   if ((int) memory_arena_get_used(arena) + bytes >= arena->capacity) {
-    _debugprintf("[RENDER] out of 2D packets, flushing.");
+    _debugprintf("[RENDER] out of packets, flushing.");
     _render_flush(1);
   }
 }
@@ -293,8 +286,7 @@ static void _render_2d_reserve(int bytes)
 void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, int z)
 {
   TILE* tile;
-
-  _render_2d_reserve(sizeof(TILE));
+  _render_flush_if_overflowing(sizeof(TILE));
 
   //
   // TILE = untextured, flat-coloured, axis-aligned rectangle. The cheapest
@@ -321,8 +313,7 @@ void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 posi
 
   assert(source.x >= 0 && source.x + source.w <= texture->width  && "[RENDER] Sprite source outside of its texture.");
   assert(source.y >= 0 && source.y + source.h <= texture->height && "[RENDER] Sprite source outside of its texture.");
-
-  _render_2d_reserve(sizeof(SPRT) + sizeof(DR_TPAGE));
+  _render_flush_if_overflowing(sizeof(SPRT) + sizeof(DR_TPAGE));
 
   sprite = (SPRT*)     allocate_primitive(sizeof(SPRT));
   tpage  = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
@@ -564,7 +555,9 @@ static void render_untextured_mesh(Render_Command_Mesh* mesh_command)
     gte_avsz3_b();
     gte_stotz(&z);
 
+    _render_flush_if_overflowing(sizeof(POLY_G3));
     triangle = (POLY_G3*) allocate_primitive(sizeof(POLY_G3));
+
     setPolyG3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
@@ -609,7 +602,9 @@ static void render_textured_mesh(Render_Command_Mesh* mesh_command)
     gte_avsz3_b();
     gte_stotz(&z);
 
+    _render_flush_if_overflowing(sizeof(POLY_GT3));
     triangle = (POLY_GT3*) allocate_primitive(sizeof(POLY_GT3));
+
     setPolyGT3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
