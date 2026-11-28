@@ -1,45 +1,25 @@
-#
-# tiny little blender export script template,
-# this is unfortunately not a proper blender plugin
-#
-# select stuff, and then export.
-#
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 import bpy;
 import bmesh;
-import os;
-import sys;
 import subprocess;
 from pathlib import Path;
 
-#
-# stupid little preamble cause of the way the blender virtual paths work...
-#
-blend_path = bpy.data.filepath;
-blend_path = Path(blend_path).parent;
-tools_path = Path(blend_path.parent) / 'tools';
-toolchain_path = Path(blend_path.parent) / 'toolchain-win64';
-if tools_path not in sys.path:
-    sys.path.insert(0, str(tools_path));
-
-from bin_helpers import *;
-from common_helpers import *;
-
-#
-# boilerplate script setup
-#
-args             = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-text             = bpy.data.texts[bpy.context.space_data.text.name];
-SCRIPT_DIR       = Path(os.path.dirname(os.path.realpath(bpy.path.abspath(text.filepath))));
-OUTPUT_FILE_NAME = SCRIPT_DIR / (args[0] if args else "out.bin");
+if __package__:
+    from .bin_helpers import write_u16, write_SVECTOR, write_UVVECTOR;
+else:
+    from bin_helpers import write_u16, write_SVECTOR, write_UVVECTOR;
 
 #
 # need to pick some better scaling to make sure we don't lose vtx precision
 #
-PSX_SRG_UNIT_SCALE_FACTOR = 150; 
+PSX_SRG_UNIT_SCALE_FACTOR = 150;
 PSX_GTE_UNIT_SCALE_FACTOR = 4096;
 
-def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
+def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150, img2tim_path=None):
+    blend_path = Path(bpy.data.filepath).parent if bpy.data.filepath else Path(OUTPUT_FILE_NAME).parent;
+    if img2tim_path is None:
+        img2tim_path = Path(__file__).resolve().parent.parent / "toolchain-win64" / "bin" / "img2tim.exe";
     obj = bpy.context.object.data;
 
     bm = bmesh.new();
@@ -68,12 +48,17 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
     # annoying, but eh.
     #
     def get_texture_image_from_material(obj):
+        if not obj.materials or obj.materials[0] is None:
+            return None;
         material = obj.materials[0];
+        if material.node_tree is None:
+            return None;
         image    = None;
         for node in material.node_tree.nodes:
             if node.type == "BSDF_DIFFUSE":
                 color = node.inputs["Color"];
-                image = color.links[0].from_node.image;
+                if color.links and color.links[0].from_node.type == "TEX_IMAGE":
+                    image = color.links[0].from_node.image;
         return image;
 
     def get_color_count(image):
@@ -92,22 +77,20 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
         return 16;
 
     def invoke_image2tim(image, outfile, bpp):
+        if not img2tim_path or not Path(img2tim_path).is_file():
+            raise ValueError("Set the img2tim executable in the SRG Mesh Export add-on preferences");
         print("writing outpath", str(outfile))
         subprocess.run(
             [
-                str(toolchain_path / "bin" / "img2tim.exe"),
+                str(img2tim_path),
                 "-bpp", str(bpp),
                 "-o", str(outfile),
-                bpy.path.abspath(image.filepath),
+                bpy.path.abspath(image.filepath, library=image.library),
             ],
             check=True,
         )
-        
+
     def auto_convert_image_to_tim():
-        global image;
-        global image_width;
-        global image_height;
-        
         image = get_texture_image_from_material(obj);
         print(Path.cwd());
         if image is not None:
@@ -120,6 +103,8 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
             # as applicable.
             #
             invoke_image2tim(image, str(blend_path / (image.name+".tim")), get_best_bpp(color_count));
+            return image, image_width, image_height;
+        return None, 0, 0;
 
     # following this basically
     #struct Render_Mesh {
@@ -129,22 +114,26 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
     #  SVECTOR* colors;
     #};
 
-    auto_convert_image_to_tim();
+    try:
+        image, image_width, image_height = auto_convert_image_to_tim();
+    except Exception:
+        bm.free();
+        raise;
     with open(OUTPUT_FILE_NAME, "wb") as f:
         vertex_data = [extract_vertex_data_tuple(l) for f in bm.faces for l in f.loops]
         vertex_count = len(vertex_data);
         write_u16(f, vertex_count);
-        
+
         for position, _, _ in vertex_data:
             position *= PSX_SRG_UNIT_SCALE_FACTOR;
             print("position", position);
             write_SVECTOR(f, position.x, position.y, position.z);
-            
+
         for _, normal, _ in vertex_data:
             normal *= PSX_GTE_UNIT_SCALE_FACTOR;
             print("norm", normal);
             write_SVECTOR(f, normal.x, normal.y, normal.z);
-            
+
         if image is not None:
             for _, _, uv in vertex_data:
                 uv.y = 1.0 - uv.y; # invert it, found that the tex coord system is inverted.
@@ -154,7 +143,7 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150):
                 uv.y = round(uv.y);
                 print("uv", uv);
                 write_UVVECTOR(f, uv.x, uv.y);
-            
+
     print("wrote", OUTPUT_FILE_NAME);
     print("vtx count", vertex_count);
     bm.free();
