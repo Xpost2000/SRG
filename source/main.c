@@ -662,7 +662,7 @@ static void draw_pad_debug_line(int pad_index, int y)
     }
   }
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 8, .position.y = y,
     .text = line,
   });
@@ -679,13 +679,13 @@ static void draw_help_overlay(int pad_index)
   char         line[64];
   int          y = 62;
 
-  R_render_push_quad((Render_Command_Quad) {
+  render_push_quad((Render_Command_Quad) {
     .destination = (Rectangle32) {16, 56, 288, 172},
     .color = {0, 0, 0},
     .z = 2,
   });
   sprintf(line, "P%d BINDINGS (LAYOUT %c)", pad_index + 1, schema_letter(schema));
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 24, .position.y = y,
     .text = line,
   });
@@ -693,7 +693,7 @@ static void draw_help_overlay(int pad_index)
 
   for (int action = INPUT_ACTION_MOVE_UP; action < INPUT_ACTION_COUNT; ++action, y += 9) {
     sprintf(line, "%-8s %s", g_action_labels[action], input_action_button_name(schema, action));
-    R_render_push_text((Render_Command_Text) {
+    render_push_text((Render_Command_Text) {
       .position.x = 24, .position.y = y,
       .text = line,
     });
@@ -706,28 +706,28 @@ static void draw_box(Test_Scene* scene)
   Rectangle32    b     = scene->box;
 
   if (scene->box_outline) {
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {b.x, b.y, b.w, 2},
       .color = {color[0], color[1], color[2]},
       .z = 1,
     });
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {b.x, b.y + b.h - 2, b.w, 2},
       .color = {color[0], color[1], color[2]},
       .z = 1,
     });
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {b.x, b.y, 2, b.h},
       .color = {color[0], color[1], color[2]},
       .z = 1,
     });
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {b.x + b.w - 2, b.y, 2, b.h},
       .color = {color[0], color[1], color[2]},
       .z = 1,
     });
   } else {
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = b,
       .color = {color[0], color[1], color[2]},
       .z = 1,
@@ -735,7 +735,7 @@ static void draw_box(Test_Scene* scene)
   }
 
   for (int i = 0; i < scene->marker_count; ++i) {
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {scene->markers[i].x, scene->markers[i].y, MARKER_SIZE, MARKER_SIZE},
       .color = {200, 200, 200},
       .z = 3,
@@ -748,7 +748,7 @@ static void draw_menu(Test_Scene* scene)
   char line[64];
   int  y = 116;
 
-  R_render_push_quad((Render_Command_Quad) {
+  render_push_quad((Render_Command_Quad) {
     .destination = (Rectangle32) {52, 104, 216, 116},
     .color = {0, 0, 0},
     .z = 2,
@@ -765,18 +765,18 @@ static void draw_menu(Test_Scene* scene)
     } else {
       sprintf(line, "%c %s", cursor, g_menu_labels[item]);
     }
-    R_render_push_text((Render_Command_Text) {
+    render_push_text((Render_Command_Text) {
       .position.x = 64, .position.y = y,
       .text = line,
     });
   }
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 64, .position.y = y + 8,
     .text = "CONFIRM/LEFT/RIGHT: CHANGE",
   });
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 64, .position.y = y + 18,
     .text = "CANCEL OR MENU: BACK TO GAME",
   });
@@ -791,7 +791,7 @@ static void draw_logo(Test_Scene* scene)
   caption_position.x = scene->logo_position.x + (g_logo.width - caption_size.x) / 2;
   caption_position.y = scene->logo_position.y + g_logo.height + LOGO_CAPTION_GAP;
 
-  R_render_push_quad((Render_Command_Quad) {
+  render_push_quad((Render_Command_Quad) {
     .texture = &g_logo, 
     .source = (Rectangle32) {0, 0, g_logo.width, g_logo.height},
     .position = scene->logo_position,
@@ -799,7 +799,7 @@ static void draw_logo(Test_Scene* scene)
     .z = LOGO_Z,
   });
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .font = &g_font1, .position = caption_position,
     .color = color,
     .text = LOGO_CAPTION,
@@ -816,7 +816,7 @@ static void draw_render_stress(void)
   int i;
 
   for (i = 0; i < RENDER_STRESS_TILE_COUNT; ++i) {
-    R_render_push_quad((Render_Command_Quad) {
+    render_push_quad((Render_Command_Quad) {
       .destination = (Rectangle32) {
 	(i * 7)  % (RENDER_SCREEN_WIDTH  - RENDER_STRESS_TILE_SIZE),
 	(i * 13) % (RENDER_SCREEN_HEIGHT - RENDER_STRESS_TILE_SIZE),
@@ -841,7 +841,7 @@ static void scene_draw(Test_Scene* scene)
   draw_box(scene);
 
   sprintf(line, "2D PEAK: %d, FLUSH: %d, ANG: %d", stats.packets_2d_peak, stats.flushes_last_frame, d);
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 8, .position.y = 8,
     .text = line,
   });
@@ -849,12 +849,12 @@ static void scene_draw(Test_Scene* scene)
   draw_pad_debug_line(P1_PAD, 20);
   draw_pad_debug_line(P2_PAD, 30);
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 8, .position.y = 44,
     .text = scene->status,
   });
 
-  R_render_push_text((Render_Command_Text) {
+  render_push_text((Render_Command_Text) {
     .position.x = 8, .position.y = 54,
     .text = audio_music_is_playing() ? "MUSIC ON" : "MUSIC OFF  (PAUSE > MUSIC)",
   });
@@ -864,7 +864,7 @@ static void scene_draw(Test_Scene* scene)
   } else if (input_action_held(P1_PAD, INPUT_ACTION_HELP)) {
     draw_help_overlay(P1_PAD);
   } else {
-    R_render_push_text((Render_Command_Text) {
+    render_push_text((Render_Command_Text) {
       .position.x = 8, .position.y = 220,
       .text = "HOLD HELP FOR BINDINGS   PAUSE FOR MENU", 
     });
@@ -873,13 +873,13 @@ static void scene_draw(Test_Scene* scene)
   {
     int y = 216 - 2 * g_font2.glyph_height - g_font1.glyph_height;
 
-    R_render_push_text((Render_Command_Text) {
+    render_push_text((Render_Command_Text) {
       .font = &g_font1, .position = (Vector2) {8, y},
       .color = (Render_Color) {128, 128, 128},
       .text = "HI SRG TEAM",
     });
 
-    R_render_push_text((Render_Command_Text) {
+    render_push_text((Render_Command_Text) {
       .font = &g_font2, .position = (Vector2) {8, y + g_font1.glyph_height},
       .color = (Render_Color) {128, 128, 128},
       .text = "Another Font,\nOh man!",
@@ -1117,23 +1117,23 @@ int main(int argc, const char **argv)
     //                      vblank, "last frame" is the snapshot before it
     //   audio_update       step the sequencer: key the notes due this frame,
     //                      step fades; never blocks
-    //   R_render_end_frame sort the 3D first, so that if 2D overflows and
+    //   render_push_mesh   queue 3D before 2D, so that if 2D overflows and
     //                      flushes, the world goes out ahead of the UI
-    //   scene_draw         build the 2D part of the frame
+    //   scene_draw         queue the 2D part of the frame
     //   input_pad_frame    snapshot the packet we just finished reading and
     //                      bump the held-frame counters
-    //   render_end_frame   DrawSync + VSync: the BIOS writes a fresh packet
-    //                      during this vblank, ready for the next poll
+    //   render_end_frame   build GPU packets, then DrawSync + VSync: the BIOS
+    //                      writes a fresh packet, ready for the next poll
     //
     // Calling input_pad_frame() right before scene_update() instead would
     // make snapshot and current identical, and no tap would ever register.
     //
-    R_render_new_frame();
+    render_new_frame();
     vblank_now = VSync(-1);
     frame_divisor = vblank_now - last_vblank;
     scene_update(&scene);
     audio_update();
-    R_render_set_camera(scene.camera.position, scene.camera.rotation);
+    render_set_camera(scene.camera.position, scene.camera.rotation);
 
     {
       static int e = 0;
@@ -1147,7 +1147,7 @@ int main(int argc, const char **argv)
 	  // local z runs -151..59, and this rotation turns -z into world down),
 	  // so y = 20 stands them on the slab top at y = 175.
 	  //
-	  R_render_push_mesh((Render_Command_Mesh) {
+	  render_push_mesh((Render_Command_Mesh) {
 	    .position = { (j * 200 - 240) * ONE + isin(e) * 100, ONE * 20, ONE * (40 + 150 * i) },
 	    /* .position = { ONE * 200, 0, 0 }, */
 	    .scale = { ONE/2, ONE/2, ONE/2 },
@@ -1158,7 +1158,7 @@ int main(int argc, const char **argv)
       }
 
       // the floor
-      R_render_push_mesh((Render_Command_Mesh) {
+      render_push_mesh((Render_Command_Mesh) {
 	.position = { 0, ONE * 200, ONE * 200 },
 	.scale = { ONE*3, ONE/4, ONE*3 },
 	.rotation = { 0, 0, 0, 0 },
@@ -1167,7 +1167,7 @@ int main(int argc, const char **argv)
       });
 
       // the player
-      R_render_push_mesh((Render_Command_Mesh) {
+      render_push_mesh((Render_Command_Mesh) {
 	.position = scene.player_position,
 	.scale = { ONE/4, ONE/4, ONE/4 },
 	.rotation = { 0, 0, 0, 0 },
@@ -1180,7 +1180,7 @@ int main(int argc, const char **argv)
 
     input_pad_frame();
     last_vblank = VSync(-1);
-    R_render_end_frame();
+    render_end_frame();
   }
 
   return 0;

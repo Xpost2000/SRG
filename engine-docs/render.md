@@ -18,20 +18,35 @@ g_logo = vram_upload_tim(&tim);
 Every frame, 3D first and then 2D:
 
 ```c
-R_render_new_frame();
-R_render_push_mesh(mesh);
-R_render_end_frame();
+render_new_frame();
+render_push_mesh(mesh);
 
-render_tile(16, 16, 64, 32, 0, 0, 0, 2);
-render_sprite(&g_logo, (Rectangle32) {0, 0, g_logo.width, g_logo.height}, position, color, 5);
-render_font_text(&g_font, (Vector2) {8, 8}, "HELLO\nSECOND LINE", color, 0);
+render_push_quad((Render_Command_Quad) {
+  .destination = (Rectangle32) {16, 16, 64, 32},
+  .color = {0, 0, 0},
+  .z = 2,
+});
+render_push_quad((Render_Command_Quad) {
+  .texture = &g_logo,
+  .source = (Rectangle32) {0, 0, g_logo.width, g_logo.height},
+  .position = position,
+  .color = color,
+  .z = 5,
+});
+render_push_text((Render_Command_Text) {
+  .font = &g_font,
+  .position = {8, 8},
+  .text = "HELLO\nSECOND LINE",
+  .color = color,
+  .z = 0,
+});
 
 render_end_frame();
 ```
 
 `z` runs from 0 to `RENDER_2D_OT_LENGTH - 1`, and 0 is the front. All of 2D is in front of all of 3D.
 
-`render_text` still exists, but it uses the SDK's `FntSort` and is for debug overlays only.
+Leave `.font` unset in a text command to use the SDK's `FntSort` debug font.
 
 ## Things that will catch you out
 
@@ -52,12 +67,11 @@ against each other.
 **VRAM units are not texels.** VRAM is always counted in 16bpp units. A 4bpp image 252 texels wide
 is 63 units wide. UVs are in texels, relative to the start of the texture page.
 
-## Why direct packets
+## Command processing
 
-3D records commands and processes them in `R_render_end_frame` because that is where the GTE
-transforms and culling happen. 2D has nothing to defer: the GPU packet is already the finished
-command. A `Render_Command` is about 48 bytes because its union is sized for meshes, where a `SPRT`
-is 20, so recording 2D would store everything twice.
+Both 3D and 2D record commands. `render_end_frame` processes them in submission order, performing
+GTE transforms and culling for meshes and building GPU packets for quads and text. Submit 3D
+before 2D so that a packet-buffer flush sends the world out ahead of the UI.
 
 ## Why a separate 2D ordering table
 

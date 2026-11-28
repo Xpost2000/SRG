@@ -8,18 +8,17 @@
 #include <psxgte.h>
 
 //
-// Double-buffered, ordering-table based renderer. 3D goes through the R_render_*
-// command list, 2D writes GPU packets directly because a 2D draw has nothing
-// that benefits from being deferred.
+// Double-buffered, ordering-table based renderer. Both 3D and 2D go through
+// the render command list, which builds GPU packets at the end of the frame.
 //
 // Frame shape:
 //
-//   R_render_new_frame();
-//   R_render_push_mesh(...);               // 3D
-//   R_render_end_frame();                  // sort the 3D BEFORE drawing 2D
-//   render_tile(...); render_sprite(...);  // 2D, any order, sorted by z
-//   render_end_frame();                    // waits for GPU + VSync, swaps,
-//                                          // and clears for the next frame
+//   render_new_frame();
+//   render_push_mesh(...);                // 3D before 2D, in case of a flush
+//   render_push_quad(...);                // 2D, sorted by z
+//   render_push_text(...);
+//   render_end_frame();                   // builds packets, waits for GPU +
+//                                         // VSync, swaps, resets for next frame
 //
 // 2D z runs 0..RENDER_2D_OT_LENGTH-1. HIGHER z is drawn FIRST (further back), so
 // z = 0 is the front-most layer. All of 2D is in front of all of 3D.
@@ -157,26 +156,26 @@ struct Render_Stats {
 //
 // Pushing rendering commands
 //
-void R_render_push_mesh(Render_Command_Mesh mesh);
-void R_render_push_quad(Render_Command_Quad quad);
-void R_render_push_text(Render_Command_Text text);
+void render_push_mesh(Render_Command_Mesh mesh);
+void render_push_quad(Render_Command_Quad quad);
+void render_push_text(Render_Command_Text text);
 
 //
 // Where the 3D is seen from. position is 20.12 (ONE = 1 world unit), rotation
 // is pitch / yaw / roll with 4096 = 360°. Applies to meshes presented after the
 // call. See camera.h for the game-side camera that produces these.
 //
-void R_render_set_camera(VECTOR position, SVECTOR rotation);
+void render_set_camera(VECTOR position, SVECTOR rotation);
 
 //
 // Clearing rendering command buffer for new commands
 //
-void R_render_new_frame(void);
+void render_new_frame(void);
 
 //
 // Ending renderer frame and presenting / sorting current primitives.
 //
-void R_render_end_frame(void);
+void render_end_frame(void);
 
 //
 // 2D

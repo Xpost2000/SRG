@@ -14,7 +14,7 @@
 // hands the result to the renderer:
 //
 //   camera_update(&camera, player_position, frame_divisor);
-//   R_render_set_camera(camera.position, camera.rotation);
+//   render_set_camera(camera.position, camera.rotation);
 //
 // Positions are 20.12 fixed point (ONE = 1 world unit), angles are 4096 = 360°.
 //

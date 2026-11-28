@@ -247,7 +247,7 @@ uint8_t* allocate_primitive(uint32_t primitive_size)
 // Two buffers alternate, so the region frame N draws into holds frame N-2,
 // which is the picture being scanned out while we build. Drawing there now
 // would be visible. So wait for N-1 to finish and show it, a little earlier than
-// render_end_frame would have, which leaves N's region off-screen.
+// _render_present_frame would have, which leaves N's region off-screen.
 //
 // DrawOTagEnv with isbg set clears the framebuffer, so only the first submission
 // of a frame may use it. Everything after continues on top with plain DrawOTag.
@@ -461,7 +461,7 @@ void render_text(int x, int y, int z, const char* text)
   memory_arena_reset_cursor_to(arena, packets_end - arena->memory);
 }
 
-void render_end_frame(void)
+static void _render_present_frame(void)
 {
   Render_Buffer* draw_buffer;
   Render_Buffer* display_buffer;
@@ -514,7 +514,7 @@ Render_Stats render_get_stats(void)
 // NOTE(jerry): new rendering code
 //
 
-void R_render_set_camera(VECTOR position, SVECTOR rotation)
+void render_set_camera(VECTOR position, SVECTOR rotation)
 {
   VECTOR translation;
 
@@ -527,12 +527,12 @@ void R_render_set_camera(VECTOR position, SVECTOR rotation)
   TransMatrix(&g_view, &translation);
 }
 
-void R_render_new_frame(void)
+void render_new_frame(void)
 {
   g_render_command_count = 0;
 }
 
-void R_render_push_mesh(Render_Command_Mesh mesh)
+void render_push_mesh(Render_Command_Mesh mesh)
 {
   Render_Command* command;
   assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
@@ -542,7 +542,7 @@ void R_render_push_mesh(Render_Command_Mesh mesh)
   command->mesh = mesh;
 }
 
-void R_render_push_quad(Render_Command_Quad quad)
+void render_push_quad(Render_Command_Quad quad)
 {
   Render_Command* command;
   assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
@@ -552,7 +552,7 @@ void R_render_push_quad(Render_Command_Quad quad)
   command->quad = quad;
 }
 
-void R_render_push_text(Render_Command_Text text)
+void render_push_text(Render_Command_Text text)
 {
   Render_Command* command;
   assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
@@ -562,7 +562,7 @@ void R_render_push_text(Render_Command_Text text)
   command->text = text;
 }
 
-static uint8_t R_point_clip(int x, int y)
+static uint8_t point_clip(int x, int y)
 {
   uint8_t outside_of = CLIP_EDGE_RESULT_NONE;
 
@@ -574,7 +574,7 @@ static uint8_t R_point_clip(int x, int y)
   return outside_of;
 }
 
-static inline int R_triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
+static inline int triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -588,9 +588,9 @@ static inline int R_triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
     return 1;
   }
 
-  clip0  = R_point_clip(a->vx, a->vy);
-  clip1  = R_point_clip(b->vx, b->vy);
-  clip2  = R_point_clip(c->vx, c->vy);
+  clip0  = point_clip(a->vx, a->vy);
+  clip1  = point_clip(b->vx, b->vy);
+  clip2  = point_clip(c->vx, c->vy);
 
   clip01 = clip0 & clip1;
   clip12 = clip1 & clip2;
@@ -615,7 +615,7 @@ static inline int R_triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
   return 1;
 }
 
-static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
+static void render_command_present_untextured_mesh(Render_Command_Mesh* mesh_command)
 {
     POLY_G3*		triangle;  
   int			z;
@@ -639,7 +639,7 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
     setPolyG3(triangle);
     gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
 
-    if (R_triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
+    if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
       continue;
     }
 
@@ -660,7 +660,7 @@ static void R_render_command_present_untextured_mesh(Render_Command_Mesh* mesh_c
   }
 }
 
-static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
+static void render_command_present_textured_mesh(Render_Command_Mesh* mesh_command)
 {
   POLY_GT3*		triangle;  
   int			z;
@@ -687,7 +687,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     triangle->tpage = mesh->tpage_id;
     triangle->clut = mesh->clut_id;
 
-    if (R_triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
+    if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) {
       continue;
     }
 
@@ -706,7 +706,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
   }
 }
 
-static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
+static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
 {
   Render_Mesh* mesh;
 
@@ -760,13 +760,13 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   gte_SetTransMatrix(&xform_matrix);
 
   if (mesh->uvs != NULL) {
-    R_render_command_present_textured_mesh(mesh_command);
+    render_command_present_textured_mesh(mesh_command);
   } else {
-    R_render_command_present_untextured_mesh(mesh_command);
+    render_command_present_untextured_mesh(mesh_command);
   }
 }
 
-void R_render_command_present_text(Render_Command_Text* text_command)
+void render_command_present_text(Render_Command_Text* text_command)
 {
   if (text_command->font) {
     render_font_text(text_command->font,
@@ -787,7 +787,7 @@ void R_render_command_present_text(Render_Command_Text* text_command)
   }
 }
 
-void R_render_command_present_quad(Render_Command_Quad* quad_command)
+void render_command_present_quad(Render_Command_Quad* quad_command)
 {
   if (quad_command->texture) {
     render_sprite(quad_command->texture,
@@ -807,7 +807,7 @@ void R_render_command_present_quad(Render_Command_Quad* quad_command)
   }
 }
 
-void R_render_end_frame(void)
+void render_end_frame(void)
 {
   int i;
 
@@ -816,13 +816,13 @@ void R_render_end_frame(void)
 
     switch (command->type) {
     case RENDER_COMMAND_MESH: {
-      R_render_command_present_mesh(&command->mesh);
+      render_command_present_mesh(&command->mesh);
     } break;
     case RENDER_COMMAND_TEXT: {
-      R_render_command_present_text(&command->text);
+      render_command_present_text(&command->text);
     } break;
     case RENDER_COMMAND_QUAD: {
-      R_render_command_present_quad(&command->quad);
+      render_command_present_quad(&command->quad);
     } break;
     default: {
       assert(0 && "[RENDER] Indeterminate render command encountered, memory stomping?");
@@ -830,5 +830,5 @@ void R_render_end_frame(void)
     }
   }
 
-  render_end_frame();
+  _render_present_frame();
 }
