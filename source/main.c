@@ -653,7 +653,7 @@ static char schema_letter(int schema)
 //
 static void draw_pad_debug_line(int pad_index, int y)
 {
-  char line[64];
+  static char line[64];
   int  n = sprintf(line, "P%d TYPE %X ", pad_index + 1, input_pad_type(pad_index));
 
   for (int action = 0; action < INPUT_ACTION_COUNT && n < 40; ++action) {
@@ -830,7 +830,7 @@ static void draw_render_stress(void)
 
 static void scene_draw(Test_Scene* scene)
 {
-  char         line[64];
+  static char         line[64];
   Render_Stats stats = render_get_stats();
 
   if (scene->render_stress) {
