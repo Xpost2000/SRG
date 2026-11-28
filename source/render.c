@@ -18,7 +18,8 @@
 //
 #define MAX_RENDER_COMMANDS       (8192)
 
-typedef enum Clip_Edge_Result		Clip_Edge_Result;
+typedef enum Clip_Edge_Result	Clip_Edge_Result;
+typedef struct Render_Buffer	Render_Buffer;
 
 enum Clip_Edge_Result {
   CLIP_EDGE_RESULT_NONE   = 0,
@@ -52,14 +53,14 @@ enum Clip_Edge_Result {
 // The 2D packets are aligned because the GPU's DMA linked-list mode can only
 // follow word-aligned addresses.
 //
-typedef struct Render_Buffer {
+struct Render_Buffer {
   DISPENV       display_environment;
   DRAWENV       draw_environment;
   uint32_t      ordering_table[RENDER_OT_LENGTH];
   uint32_t      ordering_table_2d[RENDER_2D_OT_LENGTH];
   uint8_t       packets_memory[Kilobyte(100)];
   Memory_Arena* packets;
-} Render_Buffer;
+};
 
 static Render_Buffer g_buffers[2];
 static int           g_active_buffer;
