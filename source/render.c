@@ -214,7 +214,7 @@ void render_initialize(void)
   gte_SetBackColor(32, 32, 32);
 }
 
-static void _sort_primitive_2d(int z, void* primitive)
+static inline void _sort_primitive_2d(int z, void* primitive)
 {
   Render_Buffer* buffer = &g_buffers[g_active_buffer];
   assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
@@ -408,7 +408,7 @@ void render_text(int x, int y, int z, const char* text)
   // FntSort writes one SPRT_8 per glyph then one DR_TPAGE, with no idea how
   // much room there is, so the worst case gets reserved before calling it.
   //
-  _render_2d_reserve(sizeof(SPRT_8) * strlen(text) + sizeof(DR_TPAGE));
+  _render_flush_if_overflowing(sizeof(SPRT_8) * strlen(text) + sizeof(DR_TPAGE));
 
   buffer        = &g_buffers[g_active_buffer];
   arena         = buffer->packets;
@@ -537,7 +537,7 @@ static inline int triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
 
 static void render_untextured_mesh(Render_Command_Mesh* mesh_command)
 {
-    POLY_G3*		triangle;  
+  POLY_G3*		triangle;  
   int			z;
   int			i;
   Render_Mesh*	mesh = mesh_command->mesh;
@@ -677,7 +677,6 @@ static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
   // on the assembly level to increase instruction throughput, but this
   // is easier to read
   //
-
   gte_SetColorMatrix( &color_mtx );
   gte_SetLightMatrix(&local_light_matrix);
   gte_SetRotMatrix(&xform_matrix);
