@@ -749,11 +749,6 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
 
 static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
 {
-  //
-  // NOTE(jerry): for basic testing, only gourand geometry for now.
-  // untextured, but I can expand it in future PR, it's about the same
-  // code...
-  //
   Render_Mesh* mesh;
 
   MATRIX  model_matrix;
@@ -812,6 +807,47 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   }
 }
 
+void R_render_command_present_text(Render_Command_Text* text_command)
+{
+  if (text_command->font) {
+    render_font_text(text_command->font,
+		     text_command->position,
+		     text_command->text,
+		     text_command->color,
+		     text_command->z);
+  } else {
+    //
+    // NOTE(jerry):
+    // PSX debug font drawing implementation has no
+    // color modulation support
+    //
+    render_text(text_command->position.x,
+		text_command->position.y,
+		text_command->z,
+		text_command->text);
+  }
+}
+
+void R_render_command_present_quad(Render_Command_Quad* quad_command)
+{
+  if (quad_command->texture) {
+    render_sprite(quad_command->texture,
+		  quad_command->source,
+		  quad_command->position,
+		  quad_command->color,
+		  quad_command->z);
+  } else {
+    render_tile(quad_command->destination.x,
+		quad_command->destination.y,
+		quad_command->destination.w,
+		quad_command->destination.h,
+		quad_command->color.r,
+		quad_command->color.g,
+		quad_command->color.b,
+		quad_command->z);
+  }
+}
+
 void R_render_end_frame(void)
 {
   int i;
@@ -822,6 +858,12 @@ void R_render_end_frame(void)
     switch (command->type) {
     case RENDER_COMMAND_MESH: {
       R_render_command_present_mesh(&command->mesh);
+    } break;
+    case RENDER_COMMAND_TEXT: {
+      R_render_command_present_text(&command->text);
+    } break;
+    case RENDER_COMMAND_QUAD: {
+      R_render_command_present_quad(&command->quad);
     } break;
     default: {
       assert(0 && "[RENDER] Indeterminate render command encountered, memory stomping?");

@@ -110,14 +110,20 @@ struct Render_Command_Mesh {
   VECTOR       position;
   VECTOR       scale;
   SVECTOR      rotation;
-  int          ground; // 1 = floor/terrain: drawn behind every other mesh, see render.c
+  uint32_t     ground; // 1 = floor/terrain: drawn behind every other mesh, see render.c
   Render_Mesh* mesh;
 };
 
 struct Render_Command_Quad {
-  Vector2       position;
   Render_Color  color;
-  int           z;
+  uint32_t      z;
+  union {
+    struct {
+      Vector2   position;
+      Vector2   dimensions;
+    };
+    Rectangle32 destination;
+  };
   Rectangle32   source;
   Vram_Texture* texture;
 };
@@ -125,7 +131,7 @@ struct Render_Command_Quad {
 struct Render_Command_Text {
   Vector2       position;
   Render_Color  color;
-  int           z;
+  uint32_t      z;
   const char*   text;
   Font*         font;
 };
