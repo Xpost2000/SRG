@@ -724,7 +724,7 @@ static void R_render_command_present_textured_mesh(Render_Command_Mesh* mesh_com
     gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
     gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
     gte_nct_b();
-    gte_strgb3_g3(triangle);
+    gte_strgb3_gt3(triangle);
 
     _sort_primitive(z, triangle);
   }
