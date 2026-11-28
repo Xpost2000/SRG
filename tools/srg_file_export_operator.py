@@ -1,3 +1,8 @@
+bl_info = {
+    "name": "Export SRG Mesh Format",
+    "blender": (2, 80, 0),
+    "category": "Import-Export",
+}
 import bpy;
 import os;
 import sys;
