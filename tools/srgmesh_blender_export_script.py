@@ -4,6 +4,7 @@ import bpy;
 import bmesh;
 import subprocess;
 from pathlib import Path;
+from tempfile import TemporaryDirectory;
 
 if __package__:
     from .bin_helpers import write_u16, write_SVECTOR, write_UVVECTOR;
@@ -79,43 +80,46 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150, img2tim_path=
     def invoke_image2tim(image, outfile, bpp):
         if not img2tim_path or not Path(img2tim_path).is_file():
             raise ValueError("Set the img2tim executable in the SRG Mesh Export add-on preferences");
-        print("writing outpath", str(outfile))
-        subprocess.run(
-            [
-                str(img2tim_path),
-                "-bpp", str(bpp),
-                "-o", str(outfile),
-                bpy.path.abspath(image.filepath, library=image.library),
-            ],
-            check=True,
-        )
-
-    def auto_convert_image_to_tim():
-        image = get_texture_image_from_material(obj);
-        print(Path.cwd());
-        if image is not None:
-            color_count = get_color_count(image);
-            image_width, image_height = image.size;
-            #
-            # FYI the name of the final tex file is based off of
-            # the name of the texture and not the source texture file.
-            # since the original texture file name can (and maybe should be longer/descriptive)
-            # as applicable.
-            #
-            invoke_image2tim(image, str(blend_path / (image.name+".tim")), get_best_bpp(color_count));
-            return image, image_width, image_height;
-        return None, 0, 0;
-
-    # following this basically
-    #struct Render_Mesh {
-    #  uint16_t vertex_count;
-    #  SVECTOR* vertices;
-    #  SVECTOR* normals;
-    #  SVECTOR* colors;
-    #};
+        with TemporaryDirectory(prefix="srg-texture-") as temporary:
+            source = Path(temporary) / "texture.png";
+            width, height = image.size;
+            if width <= 0 or height <= 0:
+                raise ValueError(f"Texture has no image data: {image.name}");
+            # Use a separate image so saving does not clear the original's dirty flag.
+            exported_image = bpy.data.images.new(
+                "SRG Export", width, height, alpha=True, float_buffer=image.is_float
+            );
+            try:
+                exported_image.colorspace_settings.name = image.colorspace_settings.name;
+                exported_image.alpha_mode = image.alpha_mode;
+                exported_image.pixels[:] = image.pixels[:];
+                exported_image.file_format = "PNG";
+                exported_image.filepath_raw = str(source);
+                exported_image.save();
+            finally:
+                bpy.data.images.remove(exported_image);
+            result = subprocess.run(
+                [
+                    str(img2tim_path),
+                    "-bpp", str(bpp),
+                    "-o", str(outfile),
+                    str(source),
+                ],
+                capture_output=True,
+                text=True,
+                errors="replace",
+            );
+            if result.returncode:
+                detail = result.stderr.strip() or result.stdout.strip();
+                raise RuntimeError(f"img2tim failed ({result.returncode}): {detail}");
 
     try:
-        image, image_width, image_height = auto_convert_image_to_tim();
+        image = get_texture_image_from_material(obj);
+        if image is not None:
+            image_width, image_height = image.size;
+            bpp = get_best_bpp(get_color_count(image));
+            # TIM names follow the Blender image name, not the source filename.
+            invoke_image2tim(image, blend_path / (image.name + ".tim"), bpp);
     except Exception:
         bm.free();
         raise;
@@ -126,12 +130,10 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150, img2tim_path=
 
         for position, _, _ in vertex_data:
             position *= PSX_SRG_UNIT_SCALE_FACTOR;
-            print("position", position);
             write_SVECTOR(f, position.x, position.y, position.z);
 
         for _, normal, _ in vertex_data:
             normal *= PSX_GTE_UNIT_SCALE_FACTOR;
-            print("norm", normal);
             write_SVECTOR(f, normal.x, normal.y, normal.z);
 
         if image is not None:
@@ -141,11 +143,8 @@ def do_srg_export(OUTPUT_FILE_NAME, PSX_SRG_UNIT_SCALE_FACTOR=150, img2tim_path=
                 uv.y *= image_height;
                 uv.x = round(uv.x);
                 uv.y = round(uv.y);
-                print("uv", uv);
                 write_UVVECTOR(f, uv.x, uv.y);
 
     print("wrote", OUTPUT_FILE_NAME);
     print("vtx count", vertex_count);
     bm.free();
-
-# do_srg_export("test.bin", PSX_SRG_UNIT_SCALE_FACTOR);
