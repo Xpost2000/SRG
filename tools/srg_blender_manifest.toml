@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "srg_mesh_export"
+version = "0.0.0"
+name = "SRG Mesh Export"
+tagline = "Export the active mesh to the SRG game format"
+maintainer = "team"
+type = "add-on"
+tags = ["Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Write mesh and TIM files and run the external texture converter"
