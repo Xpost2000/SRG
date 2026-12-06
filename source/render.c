@@ -10,17 +10,10 @@
 #include <inline_c.h>
 
 #define RENDER_OT_LENGTH          (512)
-
-//
-// A screen packed with 9x9 glyphs is about 900 SPRTs at 20 bytes each, so this
-// holds a full screen of text with room for panels. Going over is not fatal,
-// see _render_flush.
-//
-#define RENDER_2D_PACKET_BUFFER_SIZE (1024 * 24)
-#define TRI_RENDER_PACKET_BUFFER_SIZE (5000)
 #define MAX_RENDER_COMMANDS       (8192)
 
-typedef enum Clip_Edge_Result Clip_Edge_Result;
+typedef enum Clip_Edge_Result	Clip_Edge_Result;
+typedef struct Render_Buffer	Render_Buffer;
 
 enum Clip_Edge_Result {
   CLIP_EDGE_RESULT_NONE   = 0,
@@ -54,19 +47,17 @@ enum Clip_Edge_Result {
 // The 2D packets are aligned because the GPU's DMA linked-list mode can only
 // follow word-aligned addresses.
 //
-typedef struct Render_Buffer {
+struct Render_Buffer {
   DISPENV       display_environment;
   DRAWENV       draw_environment;
   uint32_t      ordering_table[RENDER_OT_LENGTH];
   uint32_t      ordering_table_2d[RENDER_2D_OT_LENGTH];
-  Memory_Arena* packets_2d;
-  uint8_t       packets_2d_memory[RENDER_2D_PACKET_BUFFER_SIZE] __attribute__((aligned(4)));
-  uint8_t       tri_packets[TRI_RENDER_PACKET_BUFFER_SIZE * sizeof(POLY_G3)];
-} Render_Buffer;
+  uint8_t       packets_memory[Kilobyte(100)];
+  Memory_Arena* packets;
+};
 
 static Render_Buffer g_buffers[2];
 static int           g_active_buffer;
-static uint8_t*      g_next_packet2;
 static int           g_frame_flush_count;
 static Render_Stats  g_stats;
 
@@ -82,8 +73,8 @@ static Render_Command g_render_commands[MAX_RENDER_COMMANDS];
 // A column of zeroes effectively disables the light source.
 MATRIX color_mtx = {
   ONE, 0, 0,	// Red
-  ONE, 0, ONE,	// Green
-  ONE, ONE, 0	// Blue
+  ONE, 0, 0,	// Green
+  ONE, 0, 0	// Blue
 };
 
 // Light matrix
@@ -92,9 +83,11 @@ MATRIX color_mtx = {
 MATRIX light_mtx = {
   /* X,  Y,  Z */
   /* 0 , -2048 , -2048, */
-  0 ,     0, -1,
-  -ONE	  , 0	  , 0,
-  ONE	  , ONE	  , 0
+  0 ,     -ONE, 0,
+  0, 0, 0,
+  0, 0, 0
+  /* -ONE	  , 	  , 0, */
+  /* ONE	  , ONE	  , 0 */
 };
 
 static MATRIX g_view = { {{ONE, 0, 0}, {0, ONE, 0}, {0, 0, ONE}}, {0, 0, 0} };
@@ -121,7 +114,7 @@ static void _render_reset_tables(Render_Buffer* buffer)
 
 static void _render_record_packet_peak(Render_Buffer* buffer)
 {
-  g_stats.packets_2d_peak = max((int) memory_arena_get_used(buffer->packets_2d), g_stats.packets_2d_peak);
+  g_stats.packets_2d_peak = max((int) memory_arena_get_used(buffer->packets), g_stats.packets_2d_peak);
 }
 
 //
@@ -200,11 +193,9 @@ void render_initialize(void)
   //
   FntLoad(960, 0);
 
-  g_buffers[0].packets_2d = memory_arena_create("render-2d-0", g_buffers[0].packets_2d_memory, RENDER_2D_PACKET_BUFFER_SIZE);
-  g_buffers[1].packets_2d = memory_arena_create("render-2d-1", g_buffers[1].packets_2d_memory, RENDER_2D_PACKET_BUFFER_SIZE);
-
+  g_buffers[0].packets = memory_arena_create("render-pkts-0", g_buffers[0].packets_memory, Kilobyte(100));
+  g_buffers[1].packets = memory_arena_create("render-pkts-1", g_buffers[1].packets_memory, Kilobyte(100));
   g_active_buffer = 0;
-  g_next_packet2   = g_buffers[0].tri_packets;
   _render_reset_tables(&g_buffers[0]);
 
   //
@@ -221,136 +212,93 @@ void render_initialize(void)
   gte_SetGeomOffset(RENDER_SCREEN_WIDTH/2, RENDER_SCREEN_HEIGHT/2);
   gte_SetGeomScreen(RENDER_SCREEN_WIDTH/2);
   gte_SetBackColor(32, 32, 32);
-
-  for (int i = 0; i < TRI_RENDER_PACKET_BUFFER_SIZE; ++i) {
-    POLY_G3* g = &g_buffers[0].tri_packets[i * sizeof(POLY_G3)];
-    POLY_G3* g1 = &g_buffers[1].tri_packets[i * sizeof(POLY_G3)];
-    setPolyG3(g);
-    setPolyG3(g1);
-  }
 }
 
-//
-// I hope these are inlined!
-//
-static void _sort_primitive(int z, void* prim)
+static inline void _sort_primitive_2d(int z, void* primitive)
+{
+  Render_Buffer* buffer = &g_buffers[g_active_buffer];
+  assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
+  addPrim(&buffer->ordering_table_2d[z], primitive);
+}
+
+static inline void _sort_primitive(int z, void* prim)
 {
   Render_Buffer* buffer    = &g_buffers[g_active_buffer];
   assert(z >= 0 && z < RENDER_OT_LENGTH && "[RENDER] z outside ordering table.");
   addPrim(&buffer->ordering_table[z], prim);
 }
 
-void* _alloc_primitive2(void)
+static inline uint8_t* allocate_primitive(uint32_t primitive_size)
 {
-  uint8_t*       primitive = g_next_packet2;
-  g_next_packet2 += sizeof(POLY_G3);
-  return (void*) primitive;
+  return memory_arena_push_no_clear(g_buffers[g_active_buffer].packets, primitive_size);
 }
 
 //
 // Submits everything built so far and empties the tables and packets, so that
 // running out of 2D packets costs a hitch instead of a crash.
 //
-// The frame timeline is what makes this awkward:
-//
-//   end of frame N-1:  screen -> region of N-2      GPU starts drawing N-1
-//   building frame N:  N's region IS what is on screen
-//
-// Two buffers alternate, so the region frame N draws into holds frame N-2,
-// which is the picture being scanned out while we build. Drawing there now
-// would be visible. So wait for N-1 to finish and show it, a little earlier than
-// render_end_frame would have, which leaves N's region off-screen.
-//
-// DrawOTagEnv with isbg set clears the framebuffer, so only the first submission
-// of a frame may use it. Everything after continues on top with plain DrawOTag.
-//
 // NOTE:
 // A flush is a hard z boundary. Things drawn after one land on top of everything
 // before it, whatever their z. Only for emergencies, RENDER_2D_PACKET_BUFFER_SIZE
 // should be raised if the on-screen flush count is ever non-zero in normal play.
 //
-static void _render_flush(void)
+static void _render_flush(int middle_of_frame)
 {
   Render_Buffer* buffer = &g_buffers[g_active_buffer];
   Render_Buffer* shown  = &g_buffers[g_active_buffer ^ 1];
 
   DrawSync(0);
+  VSync(0);
 
+  //
+  // DrawOTagEnv with isbg set clears the framebuffer, so only the first submission
+  // of a frame may use it. Everything after continues on top with plain DrawOTag.
+  //
   if (g_frame_flush_count == 0) {
-    VSync(0);
     PutDispEnv(&shown->display_environment);
     DrawOTagEnv(&buffer->ordering_table[RENDER_OT_LENGTH - 1], &buffer->draw_environment);
   } else {
     DrawOTag(&buffer->ordering_table[RENDER_OT_LENGTH - 1]);
   }
 
-  //
-  // The GPU reads the packets as it goes, so they cannot be reused until it
-  // has finished.
-  //
-  DrawSync(0);
-
   _render_record_packet_peak(buffer);
+  if (middle_of_frame) {
+    DrawSync(0);
+  } else {
+    buffer = shown;
+  }
+
   _render_reset_tables(buffer);
-  memory_arena_reset(buffer->packets_2d);
+  memory_arena_reset(buffer->packets);
   g_frame_flush_count++;
 }
 
-//
-// Every 2D draw call reserves ALL of its bytes up front. A sprite and the
-// DR_TPAGE that selects its texture have to be submitted together, so a flush
-// is only allowed to happen in here, between draw calls.
-//
-static void _render_2d_reserve(int bytes)
+static void _render_flush_if_overflowing(int bytes)
 {
-  Memory_Arena* arena = g_buffers[g_active_buffer].packets_2d;
-
-  assert(bytes < arena->capacity && "[RENDER] One 2D draw call is bigger than the whole packet buffer.");
-
+  Memory_Arena* arena = g_buffers[g_active_buffer].packets;
+  assert(bytes < arena->capacity && "[RENDER] One draw call is bigger than the whole packet buffer.");
   if ((int) memory_arena_get_used(arena) + bytes >= arena->capacity) {
-    _debugprintf("[RENDER] out of 2D packets, flushing.");
-    _render_flush();
+    _debugprintf("[RENDER] out of packets, flushing.");
+    _render_flush(1);
   }
-}
-
-static void* _render_2d_alloc(size_t size)
-{
-  return memory_arena_push_no_clear(g_buffers[g_active_buffer].packets_2d, size);
-}
-
-//
-// ClearOTagR builds a REVERSED table: the GPU is handed the LAST entry and
-// walks backwards, so higher z is processed (drawn) first and ends up behind
-// lower z.
-//
-// Within one z it is last-in-first-drawn, addPrim pushes onto the front of the
-// bucket. So a DR_TPAGE must be sorted AFTER the sprites that depend on it.
-//
-static void _render_2d_sort(int z, void* primitive)
-{
-  Render_Buffer* buffer = &g_buffers[g_active_buffer];
-
-  assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
-  addPrim(&buffer->ordering_table_2d[z], primitive);
 }
 
 void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, int z)
 {
   TILE* tile;
-
-  _render_2d_reserve(sizeof(TILE));
+  _render_flush_if_overflowing(sizeof(TILE));
 
   //
   // TILE = untextured, flat-coloured, axis-aligned rectangle. The cheapest
   // primitive the GPU has.
   //
-  tile = (TILE*) _render_2d_alloc(sizeof(TILE));
+  tile = (TILE*) allocate_primitive(sizeof(TILE));
   setTile(tile);
   setXY0 (tile, x, y);
   setWH  (tile, w, h);
   setRGB0(tile, r, g, b);
 
-  _render_2d_sort(z, tile);
+  _sort_primitive_2d(z, tile);
 }
 
 //
@@ -365,11 +313,10 @@ void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 posi
 
   assert(source.x >= 0 && source.x + source.w <= texture->width  && "[RENDER] Sprite source outside of its texture.");
   assert(source.y >= 0 && source.y + source.h <= texture->height && "[RENDER] Sprite source outside of its texture.");
+  _render_flush_if_overflowing(sizeof(SPRT) + sizeof(DR_TPAGE));
 
-  _render_2d_reserve(sizeof(SPRT) + sizeof(DR_TPAGE));
-
-  sprite = (SPRT*)     _render_2d_alloc(sizeof(SPRT));
-  tpage  = (DR_TPAGE*) _render_2d_alloc(sizeof(DR_TPAGE));
+  sprite = (SPRT*)     allocate_primitive(sizeof(SPRT));
+  tpage  = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
 
   setSprt(sprite);
   setXY0 (sprite, position.x, position.y);
@@ -380,8 +327,8 @@ void render_sprite(const Vram_Texture* texture, Rectangle32 source, Vector2 posi
 
   setDrawTPage(tpage, 0, 0, texture->tpage);
 
-  _render_2d_sort(z, sprite);
-  _render_2d_sort(z, tpage);
+  _sort_primitive_2d(z, sprite);
+  _sort_primitive_2d(z, tpage);
 }
 
 void render_font_text(Font* font, Vector2 position, const char* text, Render_Color color, int z)
@@ -411,7 +358,7 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
   // That only works if the run cannot be split, which is why it reserves all of
   // it at once.
   //
-  _render_2d_reserve(sizeof(SPRT) * string_length + sizeof(DR_TPAGE));
+  _render_flush_if_overflowing(sizeof(SPRT) * string_length + sizeof(DR_TPAGE));
 
   mode   = font->tim.flags & VRAM_TIM_MODE_MASK;
   base_u = vram_tpage_u(font->tim.image.x, mode);
@@ -430,7 +377,7 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
 
     if (font->glyphmap[character] != FONT_GLYPH_NONE) {
       Rectangle32 glyph_rect = font_get_glyph_rect(font, character);
-      SPRT*       glyph      = (SPRT*) _render_2d_alloc(sizeof(SPRT));
+      SPRT*       glyph      = (SPRT*) allocate_primitive(sizeof(SPRT));
 
       setSprt(glyph);
       setXY0 (glyph, cursor.x, cursor.y);
@@ -439,15 +386,15 @@ void render_font_text(Font* font, Vector2 position, const char* text, Render_Col
       setRGB0(glyph, color.r, color.g, color.b);
       glyph->clut = clut;
 
-      _render_2d_sort(z, glyph);
+      _sort_primitive_2d(z, glyph);
     }
 
     cursor.x += font->glyph_width;
   }
 
-  tpage = (DR_TPAGE*) _render_2d_alloc(sizeof(DR_TPAGE));
+  tpage = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
   setDrawTPage(tpage, 0, 0, getTPage(mode, 0, font->tim.image.x, font->tim.image.y));
-  _render_2d_sort(z, tpage);
+  _sort_primitive_2d(z, tpage);
 }
 
 void render_text(int x, int y, int z, const char* text)
@@ -461,10 +408,10 @@ void render_text(int x, int y, int z, const char* text)
   // FntSort writes one SPRT_8 per glyph then one DR_TPAGE, with no idea how
   // much room there is, so the worst case gets reserved before calling it.
   //
-  _render_2d_reserve(sizeof(SPRT_8) * strlen(text) + sizeof(DR_TPAGE));
+  _render_flush_if_overflowing(sizeof(SPRT_8) * strlen(text) + sizeof(DR_TPAGE));
 
   buffer        = &g_buffers[g_active_buffer];
-  arena         = buffer->packets_2d;
+  arena         = buffer->packets;
   packets_start = arena->memory + memory_arena_get_cursor(arena);
 
   assert(z >= 0 && z < RENDER_2D_OT_LENGTH && "[RENDER] z outside 2D ordering table.");
@@ -473,49 +420,13 @@ void render_text(int x, int y, int z, const char* text)
   memory_arena_reset_cursor_to(arena, packets_end - arena->memory);
 }
 
-void render_end_frame(void)
+static void _render_present_frame(void)
 {
-  Render_Buffer* draw_buffer;
-  Render_Buffer* display_buffer;
-  uint32_t*      table_head;
+  _render_flush(0);
 
-  //
-  // Complete GPU drawing commands and
-  // wait on vblank / vsync
-  //
-  DrawSync(0);
-  VSync(0);
-
-  draw_buffer    = &g_buffers[g_active_buffer];
-  display_buffer = &g_buffers[g_active_buffer ^ 1];
-  table_head     = &draw_buffer->ordering_table[RENDER_OT_LENGTH - 1];
-
-  //
-  // Show the frame the GPU just finished, then kick off drawing of the OT
-  // we built this frame. DrawOTagEnv applies the DRAWENV (clear colour,
-  // clip rect) and then walks the table from its last entry.
-  //
-  // If a flush happened the DRAWENV is already applied and has already cleared
-  // the screen, applying it again would erase the flushed work.
-  //
-  PutDispEnv(&display_buffer->display_environment);
-  if (g_frame_flush_count == 0) {
-    DrawOTagEnv(table_head, &draw_buffer->draw_environment);
-  } else {
-    DrawOTag(table_head);
-  }
-
-  _render_record_packet_peak(draw_buffer);
+  g_active_buffer ^= 1;
   g_stats.flushes_last_frame = g_frame_flush_count;
   g_frame_flush_count        = 0;
-
-  //
-  // Flip. The buffer we were displaying is now free to build into.
-  //
-  g_active_buffer ^= 1;
-  g_next_packet2    = display_buffer->tri_packets;
-  memory_arena_reset(display_buffer->packets_2d);
-  _render_reset_tables(display_buffer);
 }
 
 Render_Stats render_get_stats(void)
@@ -523,11 +434,7 @@ Render_Stats render_get_stats(void)
   return g_stats;
 }
 
-//
-// NOTE(jerry): new rendering code
-//
-
-void R_render_set_camera(VECTOR position, SVECTOR rotation)
+void render_set_camera(VECTOR position, SVECTOR rotation)
 {
   VECTOR translation;
 
@@ -540,15 +447,14 @@ void R_render_set_camera(VECTOR position, SVECTOR rotation)
   TransMatrix(&g_view, &translation);
 }
 
-void R_render_new_frame(void)
+void render_new_frame(void)
 {
   g_render_command_count = 0;
 }
 
-void R_render_push_mesh(Render_Command_Mesh mesh)
+void render_push_mesh(Render_Command_Mesh mesh)
 {
   Render_Command* command;
-
   assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
   command = &g_render_commands[g_render_command_count++];
 
@@ -556,7 +462,27 @@ void R_render_push_mesh(Render_Command_Mesh mesh)
   command->mesh = mesh;
 }
 
-static uint8_t R_point_clip(int x, int y)
+void render_push_quad(Render_Command_Quad quad)
+{
+  Render_Command* command;
+  assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
+  command = &g_render_commands[g_render_command_count++];
+
+  command->type = RENDER_COMMAND_QUAD;
+  command->quad = quad;
+}
+
+void render_push_text(Render_Command_Text text)
+{
+  Render_Command* command;
+  assert(g_render_command_count < array_count(g_render_commands) && "[RENDER] Out of rendering commands, either bump the number or fix your damn scene!");
+  command = &g_render_commands[g_render_command_count++];
+
+  command->type = RENDER_COMMAND_TEXT;
+  command->text = text;
+}
+
+static uint8_t point_clip(int x, int y)
 {
   uint8_t outside_of = CLIP_EDGE_RESULT_NONE;
 
@@ -568,7 +494,7 @@ static uint8_t R_point_clip(int x, int y)
   return outside_of;
 }
 
-static int R_triangle_clip(POLY_G3* triangle, int avg_z)
+static inline int triangle_clip(SVECTOR* a, SVECTOR* b, SVECTOR* c, int avg_z)
 {
   uint8_t clip0;
   uint8_t clip1;
@@ -582,9 +508,9 @@ static int R_triangle_clip(POLY_G3* triangle, int avg_z)
     return 1;
   }
 
-  clip0  = R_point_clip(triangle->x0, triangle->y0);
-  clip1  = R_point_clip(triangle->x1, triangle->y1);
-  clip2  = R_point_clip(triangle->x2, triangle->y2);
+  clip0  = point_clip(a->vx, a->vy);
+  clip1  = point_clip(b->vx, b->vy);
+  clip2  = point_clip(c->vx, c->vy);
 
   clip01 = clip0 & clip1;
   clip12 = clip1 & clip2;
@@ -609,17 +535,74 @@ static int R_triangle_clip(POLY_G3* triangle, int avg_z)
   return 1;
 }
 
-static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
+#define DEFINE_MESH_DRAW_ROUTINE(prim_tri_type, init_tag, store_color_routine, name, color_assignments, extra_assignments) \
+static void name(Render_Command_Mesh* mesh_command) \
+{ \
+prim_tri_type*	triangle;   \
+int			z; \
+int			i; \
+Render_Mesh*		mesh = mesh_command->mesh; \
+for (i = 0; i < mesh->vertex_count; i+=3) { \
+gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]); \
+gte_rtpt_b(); \
+gte_nclip_b(); \
+gte_stopz(&z); \
+if ((z >= 0)) { \
+continue; \
+} \
+gte_avsz3_b(); \
+gte_stotz(&z); \
+_render_flush_if_overflowing(sizeof(*triangle)); \
+triangle = (prim_tri_type*) allocate_primitive(sizeof(*triangle)); \
+init_tag(triangle); \
+gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2); \
+if (triangle_clip(&triangle->x0, &triangle->x1, &triangle->x2, z)) { \
+continue; \
+} \
+if (mesh_command->ground) { \
+z = RENDER_OT_LENGTH - 1; \
+} \
+color_assignments(triangle, mesh); \
+gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]); \
+gte_nct_b(); \
+store_color_routine(triangle); \
+extra_assignments(triangle, mesh); \
+_sort_primitive(z, triangle); \
+} \
+}
+
+#define G_ASSIGNMENTS(triangle, mesh) do { \
+setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz); \
+setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz); \
+setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz); \
+gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0); \
+} while (0)
+#define F_ASSIGNMENTS(triangle, mesh) do { \
+setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz); \
+gte_ldrgb(&triangle->r0); \
+} while (0)
+#define TEXTURED_EXTRA_ASSIGNMENTS(triangle, mesh)  do { \
+setUV3(triangle, mesh->uvs[i].u, mesh->uvs[i].v, mesh->uvs[i+1].u, mesh->uvs[i+1].v, mesh->uvs[i+2].u, mesh->uvs[i+2].v); \
+triangle->tpage = mesh->tpage_id; \
+triangle->clut = mesh->clut_id; \
+} while (0)
+
+#define STORE_FLAT_COLOR(triangle) gte_strgb(&(triangle)->r0)
+
+DEFINE_MESH_DRAW_ROUTINE(POLY_GT3, setPolyGT3, gte_strgb3_gt3, render_textured_mesh, G_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_FT3, setPolyFT3, STORE_FLAT_COLOR, render_textured_mesh_flat, F_ASSIGNMENTS, TEXTURED_EXTRA_ASSIGNMENTS);
+DEFINE_MESH_DRAW_ROUTINE(POLY_G3,  setPolyG3,  gte_strgb3_g3,  render_untextured_mesh, G_ASSIGNMENTS, );
+DEFINE_MESH_DRAW_ROUTINE(POLY_F3,  setPolyF3,  STORE_FLAT_COLOR,  render_untextured_mesh_flat, F_ASSIGNMENTS, );
+
+#undef STORE_FLAT_COLOR
+#undef G_ASSIGNMENTS
+#undef F_ASSIGNMENTS
+#undef TEXTURED_EXTRA_ASSIGNMENTS
+#undef DEFINE_MESH_DRAW_ROUTINE
+
+static void render_command_present_mesh(Render_Command_Mesh* mesh_command)
 {
-  //
-  // NOTE(jerry): for basic testing, only gourand geometry for now.
-  // untextured, but I can expand it in future PR, it's about the same
-  // code...
-  //
   Render_Mesh* mesh;
-  POLY_G3*     triangle;  
-  int          i;
-  int          z;
 
   MATRIX  model_matrix;
   MATRIX  xform_matrix;
@@ -664,65 +647,68 @@ static void R_render_command_present_mesh(Render_Command_Mesh* mesh_command)
   // on the assembly level to increase instruction throughput, but this
   // is easier to read
   //
-
   gte_SetColorMatrix( &color_mtx );
   gte_SetLightMatrix(&local_light_matrix);
   gte_SetRotMatrix(&xform_matrix);
   gte_SetTransMatrix(&xform_matrix);
 
-  Render_Buffer* buffer    = &g_buffers[g_active_buffer];
-  for (i = 0; i < mesh->vertex_count; i+=3) {
-    gte_ldv3(&mesh->vertices[i], &mesh->vertices[i+1], &mesh->vertices[i+2]);
-    gte_rtpt_b();
-    gte_nclip_b();
-    gte_stopz(&z);
-
-    if ((z <= 0)) {
-      continue;
+  if (mesh->uvs != NULL) {
+    if (mesh->flat) {
+      render_textured_mesh_flat(mesh_command);
+    } else {
+      render_textured_mesh(mesh_command);
     }
-
-    gte_avsz3_b();
-    gte_stotz(&z);
-
-    triangle = _alloc_primitive2();
-    gte_stsxy3(&triangle->x0, &triangle->x1, &triangle->x2);
-
-    if (R_triangle_clip(triangle, z)) {
-      continue;
+  } else {
+    if (mesh->flat) {
+      render_untextured_mesh_flat(mesh_command);
+    } else {
+      render_untextured_mesh(mesh_command);
     }
-
-    //
-    // The PS1 has no depth buffer. Each triangle lands in the ordering table
-    // at its AVERAGE depth and the table is drawn back to front, so a big
-    // floor triangle gets one depth taken at its middle:
-    //
-    //   eye -->   [prop A]   . . floor middle . .   [prop B]
-    //             drawn after the floor              drawn BEFORE the floor,
-    //                                                then painted over by it
-    //
-    // Ground is what everything else stands on, so it can always go first:
-    // the last slot is the first one drawn. Ground meshes must be convex
-    // (back-face culling then keeps their own faces from overlapping), or
-    // their faces need sorting among themselves again.
-    //
-    if (mesh_command->ground) {
-      z = RENDER_OT_LENGTH - 1;
-    }
-
-    setRGB0(triangle,   mesh->colors[i].vx, mesh->colors[i].vy, mesh->colors[i].vz);
-    setRGB1(triangle, mesh->colors[i+1].vx, mesh->colors[i+1].vy, mesh->colors[i+1].vz);
-    setRGB2(triangle, mesh->colors[i+2].vx, mesh->colors[i+2].vy, mesh->colors[i+2].vz);
-
-    gte_ldrgb3(&triangle->r2, &triangle->r1, &triangle->r0);
-    gte_ldv3(&mesh->normals[i], &mesh->normals[i+1], &mesh->normals[i+2]);
-    gte_nct_b();
-    gte_strgb3_g3(triangle);
-
-    _sort_primitive(z, triangle);
   }
 }
 
-void R_render_end_frame(void)
+static void render_command_present_text(Render_Command_Text* text_command)
+{
+  if (text_command->font) {
+    render_font_text(text_command->font,
+		     text_command->position,
+		     text_command->text,
+		     text_command->color,
+		     text_command->z);
+  } else {
+    //
+    // NOTE(jerry):
+    // PSX debug font drawing implementation has no
+    // color modulation support
+    //
+    render_text(text_command->position.x,
+		text_command->position.y,
+		text_command->z,
+		text_command->text);
+  }
+}
+
+static void render_command_present_quad(Render_Command_Quad* quad_command)
+{
+  if (quad_command->texture) {
+    render_sprite(quad_command->texture,
+		  quad_command->source,
+		  quad_command->position,
+		  quad_command->color,
+		  quad_command->z);
+  } else {
+    render_tile(quad_command->destination.x,
+		quad_command->destination.y,
+		quad_command->destination.w,
+		quad_command->destination.h,
+		quad_command->color.r,
+		quad_command->color.g,
+		quad_command->color.b,
+		quad_command->z);
+  }
+}
+
+void render_end_frame(void)
 {
   int i;
 
@@ -731,11 +717,19 @@ void R_render_end_frame(void)
 
     switch (command->type) {
     case RENDER_COMMAND_MESH: {
-      R_render_command_present_mesh(&command->mesh);
+      render_command_present_mesh(&command->mesh);
+    } break;
+    case RENDER_COMMAND_TEXT: {
+      render_command_present_text(&command->text);
+    } break;
+    case RENDER_COMMAND_QUAD: {
+      render_command_present_quad(&command->quad);
     } break;
     default: {
       assert(0 && "[RENDER] Indeterminate render command encountered, memory stomping?");
     } break;
     }
   }
+
+  _render_present_frame();
 }

@@ -1,7 +1,7 @@
 # 3D Camera
 
 `source/camera.*` is a fixed-angle follow camera. It always looks down at the same angle, eases after
-the player, and turns only in quarter steps. `R_render_set_camera` in `source/render.*` turns its
+the player, and turns only in quarter steps. `render_set_camera` in `source/render.*` turns its
 position and rotation into the view matrix the GTE uses.
 
 ## Using it
@@ -11,7 +11,7 @@ camera_initialize(&camera, player_position);           // snaps, no ease
 
 // every frame
 camera_update(&camera, player_position, frame_divisor);
-R_render_set_camera(camera.position, camera.rotation);  // before R_render_end_frame
+render_set_camera(camera.position, camera.rotation);  // before render_end_frame
 ```
 
 The camera reads no input and draws nothing. Positions are 20.12 fixed point (`ONE` = 1 world
@@ -70,7 +70,7 @@ Things to watch for:
 
 The PS1 has no hardware camera. The GTE holds one rotation matrix and one translation vector and
 pushes every vertex through them. Our camera is a **view matrix** (world to camera), `g_view` in
-`render.c`. `R_render_set_camera` rebuilds it once a frame, and `R_render_command_present_mesh` folds
+`render.c`. `render_set_camera` rebuilds it once a frame, and `render_command_present_mesh` folds
 it into each mesh's model matrix (mesh to world) before loading that mesh:
 
 ```
