@@ -27,6 +27,7 @@
 #include "font.h"
 #include "vram.h"
 #include "audio.h"
+#include "hud.h"
 #include "fileslist.g.h"
 
 //
@@ -34,7 +35,6 @@
 //
 #include <psxgpu.h>
 
-static int d = -2572;
 static int last_vblank = 0;
 static int vblank_now = 0;
 static int frame_divisor = 0;
@@ -202,15 +202,27 @@ struct Game_Settings {
 #define MARKER_SIZE     (4)
 
 //
+// The radar demo: a few things wander the grid, each taking one random step
+// (or standing still) every RADAR_DEMO_STEP_FRAMES. The first
+// RADAR_DEMO_DANGER_COUNT are red, the rest white. Nothing about it is real;
+// it only shows how the radar looks with things moving on it.
+//
+#define RADAR_DEMO_THINGS       (8)
+#define RADAR_DEMO_DANGER_COUNT (5)
+#define RADAR_DEMO_STEP_FRAMES  (20)
+
+//
+// Score demo: every radar step, a random 0..4 x 50 points, so the counter
+// ticks up like kills are landing. The clock just counts time since boot.
+//
+#define SCORE_DEMO_POINTS (50)
+#define FRAMES_PER_SECOND (60) // NTSC
+
+//
 // The middle of the floor slab, standing on it: the slab's top is at
 // y = 200 - 25, and the player cube is 50 tall (Y points down).
 //
 #define PLAYER_START ((VECTOR) {0, ONE * 150, ONE * 200})
-
-#define LOGO_SPEED       (2)  // pixels per frame, each axis
-#define LOGO_CAPTION     ("RETRO")
-#define LOGO_CAPTION_GAP (2)
-#define LOGO_Z           (5)
 
 //
 // 16 bytes each, so this is 2 packet buffers worth: it has to flush at least
@@ -233,6 +245,9 @@ enum Menu_Item {
   MENU_ITEM_LOAD,
   MENU_ITEM_MUSIC, // start / fade out the sequenced test song
   MENU_ITEM_RENDER_STRESS,
+  MENU_ITEM_HEALTH,      // the rest feed the HUD mock values
+  MENU_ITEM_MAIN_WEAPON,
+  MENU_ITEM_AUTO_WEAPON,
   MENU_ITEM_COUNT
 };
 
@@ -253,10 +268,14 @@ struct Test_Scene {
   int           menu_cursor; // Menu_Item
   char          status[48];  // last save / load result, shown on screen
 
-  Vector2       logo_position;
-  Vector2       logo_velocity;
-  int           logo_color_index;
   int           render_stress; // deliberately overflow the 2D packet buffer
+
+  Hud_State     hud;
+  int           main_weapon; // index into g_mock_weapons
+  int           auto_weapon;
+  Vector2       radar_things[RADAR_DEMO_THINGS]; // radar cells, x = column, y = row
+  int           radar_timer;
+  int           clock_frames;  // since boot, drives the HUD clock demo
 };
 
 static const uint8_t g_box_colors[][3] = {
@@ -268,20 +287,7 @@ static const uint8_t g_box_colors[][3] = {
 };
 
 //
-// These multiply a white texture, where 128 means unchanged (see Render_Color)
-//
-static const Render_Color g_logo_colors[] = {
-  { 128, 128, 128 },
-  { 128,  40,  40 },
-  {  40, 128,  60 },
-  {  50,  80, 128 },
-  { 128, 110,  20 },
-  { 110,  50, 128 },
-};
-
-//
-// Short labels for the help overlay and the held-action debug line, in
-// Input_Action order.
+// Short labels for the help overlay, in Input_Action order.
 //
 static const char* const g_action_labels[INPUT_ACTION_COUNT] = {
   [INPUT_ACTION_UI_UP]          = "UI UP",
@@ -311,13 +317,27 @@ static const char* const g_action_labels[INPUT_ACTION_COUNT] = {
 
 static const char* const g_menu_labels[MENU_ITEM_COUNT] = {
   "P1 LAYOUT", "P2 LAYOUT", "SAVE TO CARD", "LOAD FROM CARD", "MUSIC", "2D STRESS",
+  "HEALTH", "MAIN WPN", "AUTO WPN",
+};
+
+//
+// Stand-ins until there is a weapon system. The first three are main weapons,
+// the rest auto weapons, but the menu lets either slot take any of them, the
+// HUD does not care.
+//
+#define MOCK_WEAPON_AUTO_START (3)
+#define MOCK_HEALTH_MAX        (100)
+#define MOCK_HEALTH_STEP       (10)
+
+static const char* const g_mock_weapons[] = {
+  "CANNON", "LASER", "ROCKET", "VULCAN", "DRONE", "ORBIT",
 };
 
 static uint8_t      g_iconfile[CD_SECTOR_SIZE]; // memory card icon TIM, one CD sector
 static Font         g_font1;
 static Font         g_font2;
-static Vram_Texture g_logo;
 static Vram_Texture g_m2tex;
+static Font         g_font3; // 6 x 8, the HUD's small font
 
 //
 // Files that end up in VRAM only pass through here at load time. The GPU's DMA
@@ -381,10 +401,10 @@ static void settings_load(Test_Scene* scene)
       scene->settings = loaded;
       strcpy(scene->status, "LOADED SETTINGS FROM CARD");
     } else {
-      strcpy(scene->status, "CARD SAVE INVALID, USING DEFAULTS");
+      strcpy(scene->status, "CARD SAVE INVALID, DEFAULTS");
     }
   } else {
-    strcpy(scene->status, "NO SAVE ON CARD, USING DEFAULTS");
+    strcpy(scene->status, "NO SAVE ON CARD, DEFAULTS");
   }
   memory_card_stop();
 
@@ -467,6 +487,33 @@ static void settings_cycle_schema(Test_Scene* scene, int pad_index, int directio
   strcpy(scene->status, "LAYOUT CHANGED (NOT SAVED)");
 }
 
+//
+// LEFT / RIGHT on a menu row, and CONFIRM as a step forward. Rows that have no
+// value to step ignore it.
+//
+static void scene_menu_step(Test_Scene* scene, int direction)
+{
+  int weapon_count = array_count(g_mock_weapons);
+
+  switch (scene->menu_cursor) {
+  case MENU_ITEM_P1_SCHEMA:
+  case MENU_ITEM_P2_SCHEMA: {
+    settings_cycle_schema(scene, scene->menu_cursor, direction);
+  } break;
+  case MENU_ITEM_HEALTH: {
+    scene->hud.health = clamp(scene->hud.health + direction * MOCK_HEALTH_STEP, scene->hud.health_max, 0);
+  } break;
+  case MENU_ITEM_MAIN_WEAPON: {
+    scene->main_weapon     = (scene->main_weapon + weapon_count + direction) % weapon_count;
+    scene->hud.main_weapon = g_mock_weapons[scene->main_weapon];
+  } break;
+  case MENU_ITEM_AUTO_WEAPON: {
+    scene->auto_weapon     = (scene->auto_weapon + weapon_count + direction) % weapon_count;
+    scene->hud.auto_weapon = g_mock_weapons[scene->auto_weapon];
+  } break;
+  }
+}
+
 // ----------------------------------------------------------------------------
 //  Per-frame update: everything is a poll
 // ----------------------------------------------------------------------------
@@ -490,7 +537,6 @@ static void scene_update_gameplay(Test_Scene* scene)
   if (input_action_pressed(P1_PAD, INPUT_ACTION_GROW))  intensity++;
   if (input_action_pressed(P1_PAD, INPUT_ACTION_SHRINK))  intensity--;
 
-  d += dx * 4;
   scene->box.x += dx * speed;
   scene->box.y += dy * speed;
 
@@ -547,8 +593,6 @@ static void scene_update_gameplay(Test_Scene* scene)
 
 static void scene_update_menu(Test_Scene* scene)
 {
-  int on_layout_item = scene->menu_cursor == MENU_ITEM_P1_SCHEMA || scene->menu_cursor == MENU_ITEM_P2_SCHEMA;
-
   //
   // Held-to-scroll cursor movement through the repeat helper.
   //
@@ -559,20 +603,15 @@ static void scene_update_menu(Test_Scene* scene)
     scene->menu_cursor = (scene->menu_cursor + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
   }
 
-  if (on_layout_item && input_action_pressed(P1_PAD, INPUT_ACTION_UI_LEFT)) {
-    settings_cycle_schema(scene, scene->menu_cursor, -1);
+  if (input_action_repeat(P1_PAD, INPUT_ACTION_UI_LEFT)) {
+    scene_menu_step(scene, -1);
   }
-  if (on_layout_item && input_action_pressed(P1_PAD, INPUT_ACTION_UI_RIGHT)) {
-    settings_cycle_schema(scene, scene->menu_cursor, +1);
-    
+  if (input_action_repeat(P1_PAD, INPUT_ACTION_UI_RIGHT)) {
+    scene_menu_step(scene, +1);
   }
 
   if (input_action_pressed(P1_PAD, INPUT_ACTION_UI_CONFIRM)) {
     switch (scene->menu_cursor) {
-    case MENU_ITEM_P1_SCHEMA:
-    case MENU_ITEM_P2_SCHEMA: {
-      settings_cycle_schema(scene, scene->menu_cursor, +1);
-    } break;
     case MENU_ITEM_SAVE: {
       settings_save(scene);
     } break;
@@ -585,6 +624,9 @@ static void scene_update_menu(Test_Scene* scene)
     case MENU_ITEM_RENDER_STRESS: {
       scene->render_stress ^= 1;
     } break;
+    default: {
+      scene_menu_step(scene, +1);
+    } break;
     }
   }
 
@@ -595,38 +637,39 @@ static void scene_update_menu(Test_Scene* scene)
 }
 
 //
-// The screensaver. Each wall reverses one axis, and the colour changes so that
-// a hit is easy to see (and hear).
+// Rebuilds the radar grid from scratch on every step: clear it, move each
+// thing, mark where it landed. -1, 0 or +1 on each axis, kept inside the grid.
 //
-static void scene_update_logo(Test_Scene* scene)
+static void scene_update_radar_demo(Test_Scene* scene)
 {
-  int limit_x = RENDER_SCREEN_WIDTH  - g_logo.width;
-  int limit_y = RENDER_SCREEN_HEIGHT - g_logo.height - LOGO_CAPTION_GAP - g_font1.glyph_height;
-  int bounced = 0;
+  int i;
 
-  scene->logo_position.x += scene->logo_velocity.x * frame_divisor;
-  scene->logo_position.y += scene->logo_velocity.y * frame_divisor;
-
-  if (scene->logo_position.x < 0 || scene->logo_position.x > limit_x) {
-    scene->logo_velocity.x = -scene->logo_velocity.x;
-    scene->logo_position.x = clamp(scene->logo_position.x, limit_x, 0);
-    bounced = 1;
+  scene->radar_timer += frame_divisor;
+  if (scene->radar_timer < RADAR_DEMO_STEP_FRAMES) {
+    return;
   }
-  if (scene->logo_position.y < 0 || scene->logo_position.y > limit_y) {
-    scene->logo_velocity.y = -scene->logo_velocity.y;
-    scene->logo_position.y = clamp(scene->logo_position.y, limit_y, 0);
-    bounced = 1;
-  }
+  scene->radar_timer = 0;
+  scene->hud.score  += (rand() % 5) * SCORE_DEMO_POINTS;
 
-  if (bounced) {
-    scene->logo_color_index = (scene->logo_color_index + 1) % array_count(g_logo_colors);
-    audio_sfx_play(AUDIO_INSTRUMENT_BLIP, AUDIO_NOTE_ROOT, AUDIO_VOLUME_MAX / 4, AUDIO_VOLUME_MAX / 4);
+  memory_zero(scene->hud.radar, sizeof(scene->hud.radar));
+
+  for (i = 0; i < RADAR_DEMO_THINGS; ++i) {
+    Vector2* thing  = &scene->radar_things[i];
+    int      step_x = rand() % 3 - 1;
+    int      step_y = rand() % 3 - 1;
+
+    thing->x = clamp(thing->x + step_x, HUD_RADAR_CELLS - 1, 0);
+    thing->y = clamp(thing->y + step_y, HUD_RADAR_CELLS - 1, 0);
+    scene->hud.radar[thing->y][thing->x] = (i < RADAR_DEMO_DANGER_COUNT) ? HUD_CELL_DANGER : HUD_CELL_OBJECT;
   }
 }
 
 static void scene_update(Test_Scene* scene)
 {
-  scene_update_logo(scene);
+  scene_update_radar_demo(scene);
+
+  scene->clock_frames      += frame_divisor;
+  scene->hud.clock_seconds  = scene->clock_frames / FRAMES_PER_SECOND;
 
   switch (scene->mode) {
   case SCENE_MODE_GAMEPLAY: {
@@ -645,27 +688,6 @@ static void scene_update(Test_Scene* scene)
 static char schema_letter(int schema)
 {
   return (schema >= INPUT_SCHEMA_GAMEPLAY_FIRST) ? 'A' + (schema - INPUT_SCHEMA_GAMEPLAY_FIRST) : 'U';
-}
-
-//
-// "P1 TYPE 4  UP RIGHT BOOST" - the labels of whatever actions the pad's
-// current schema is producing right now. Lets a tester see the mapping live.
-//
-static void draw_pad_debug_line(int pad_index, int y)
-{
-  static char line[64];
-  int  n = sprintf(line, "P%d TYPE %X ", pad_index + 1, input_pad_type(pad_index));
-
-  for (int action = 0; action < INPUT_ACTION_COUNT && n < 40; ++action) {
-    if (input_action_held(pad_index, action)) {
-      n += snprintf(line + n, sizeof(line) - n, " %s", g_action_labels[action]);
-    }
-  }
-
-  render_push_text((Render_Command_Text) {
-    .position.x = 8, .position.y = y,
-    .text = line,
-  });
 }
 
 //
@@ -743,67 +765,63 @@ static void draw_box(Test_Scene* scene)
   }
 }
 
+//
+// The panel stays left of the radar and above the weapon panels, so the HUD
+// rows can be stepped and watched change at the same time. The card status and
+// 2D packet stats live here too, the HUD owns the screen during play.
+//
 static void draw_menu(Test_Scene* scene)
 {
-  char line[64];
-  int  y = 116;
+  //
+  // render_push_text keeps the pointer and draws at render_end_frame, so every
+  // row needs a buffer of its own that outlives this function.
+  //
+  static char  lines[MENU_ITEM_COUNT][64];
+  static char  stats_line[64];
+  Render_Stats stats = render_get_stats();
+  int          y     = 40;
 
   render_push_quad((Render_Command_Quad) {
-    .destination = (Rectangle32) {52, 104, 216, 116},
+    .destination = (Rectangle32) {16, 32, 224, 140},
     .color = {0, 0, 0},
     .z = 2,
   });
 
-  for (int item = 0; item < MENU_ITEM_COUNT; ++item, y += 12) {
+  for (int item = 0; item < MENU_ITEM_COUNT; ++item, y += 10) {
     char cursor = item == scene->menu_cursor ? '>' : ' ';
     if (item == MENU_ITEM_P1_SCHEMA || item == MENU_ITEM_P2_SCHEMA) {
-      sprintf(line, "%c %s: < TYPE %c >", cursor, g_menu_labels[item], schema_letter(scene->settings.gameplay_schema[item]));
+      sprintf(lines[item], "%c %s: < TYPE %c >", cursor, g_menu_labels[item], schema_letter(scene->settings.gameplay_schema[item]));
     } else if (item == MENU_ITEM_MUSIC) {
-      sprintf(line, "%c %s: %s", cursor, g_menu_labels[item], audio_music_is_playing() ? "STOP" : "PLAY");
+      sprintf(lines[item], "%c %s: %s", cursor, g_menu_labels[item], audio_music_is_playing() ? "STOP" : "PLAY");
     } else if (item == MENU_ITEM_RENDER_STRESS) {
-      sprintf(line, "%c %s: %s", cursor, g_menu_labels[item], scene->render_stress ? "ON" : "OFF");
+      sprintf(lines[item], "%c %s: %s", cursor, g_menu_labels[item], scene->render_stress ? "ON" : "OFF");
+    } else if (item == MENU_ITEM_HEALTH) {
+      sprintf(lines[item], "%c %s: < %d >", cursor, g_menu_labels[item], scene->hud.health);
+    } else if (item == MENU_ITEM_MAIN_WEAPON) {
+      sprintf(lines[item], "%c %s: < %s >", cursor, g_menu_labels[item], scene->hud.main_weapon);
+    } else if (item == MENU_ITEM_AUTO_WEAPON) {
+      sprintf(lines[item], "%c %s: < %s >", cursor, g_menu_labels[item], scene->hud.auto_weapon);
     } else {
-      sprintf(line, "%c %s", cursor, g_menu_labels[item]);
+      sprintf(lines[item], "%c %s", cursor, g_menu_labels[item]);
     }
     render_push_text((Render_Command_Text) {
-      .position.x = 64, .position.y = y,
-      .text = line,
+      .position.x = 24, .position.y = y,
+      .text = lines[item],
     });
   }
 
   render_push_text((Render_Command_Text) {
-    .position.x = 64, .position.y = y + 8,
-    .text = "CONFIRM/LEFT/RIGHT: CHANGE",
+    .position.x = 24, .position.y = y + 4,
+    .text = "CANCEL: BACK TO GAME",
   });
-
   render_push_text((Render_Command_Text) {
-    .position.x = 64, .position.y = y + 18,
-    .text = "CANCEL OR MENU: BACK TO GAME",
+    .position.x = 24, .position.y = y + 16,
+    .text = scene->status,
   });
-}
-
-static void draw_logo(Test_Scene* scene)
-{
-  Render_Color color        = g_logo_colors[scene->logo_color_index];
-  Vector2      caption_size = font_get_cstr_dimensions(&g_font1, LOGO_CAPTION);
-  Vector2      caption_position;
-
-  caption_position.x = scene->logo_position.x + (g_logo.width - caption_size.x) / 2;
-  caption_position.y = scene->logo_position.y + g_logo.height + LOGO_CAPTION_GAP;
-
-  render_push_quad((Render_Command_Quad) {
-    .texture = &g_logo, 
-    .source = (Rectangle32) {0, 0, g_logo.width, g_logo.height},
-    .position = scene->logo_position,
-    .color = color,
-    .z = LOGO_Z,
-  });
-
+  sprintf(stats_line, "2D PEAK %d  FLUSH %d", stats.packets_2d_peak, stats.flushes_last_frame);
   render_push_text((Render_Command_Text) {
-    .font = &g_font1, .position = caption_position,
-    .color = color,
-    .text = LOGO_CAPTION,
-    .z = LOGO_Z,
+    .position.x = 24, .position.y = y + 26,
+    .text = stats_line,
   });
 }
 
@@ -830,60 +848,17 @@ static void draw_render_stress(void)
 
 static void scene_draw(Test_Scene* scene)
 {
-  static char         line[64];
-  Render_Stats stats = render_get_stats();
-
   if (scene->render_stress) {
     draw_render_stress();
   }
 
-  draw_logo(scene);
   draw_box(scene);
-
-  sprintf(line, "2D PEAK: %d, FLUSH: %d, ANG: %d", stats.packets_2d_peak, stats.flushes_last_frame, d);
-  render_push_text((Render_Command_Text) {
-    .position.x = 8, .position.y = 8,
-    .text = line,
-  });
-
-  draw_pad_debug_line(P1_PAD, 20);
-  draw_pad_debug_line(P2_PAD, 30);
-
-  render_push_text((Render_Command_Text) {
-    .position.x = 8, .position.y = 44,
-    .text = scene->status,
-  });
-
-  render_push_text((Render_Command_Text) {
-    .position.x = 8, .position.y = 54,
-    .text = audio_music_is_playing() ? "MUSIC ON" : "MUSIC OFF  (PAUSE > MUSIC)",
-  });
+  hud_draw(&scene->hud);
 
   if (scene->mode == SCENE_MODE_MENU) {
     draw_menu(scene);
   } else if (input_action_held(P1_PAD, INPUT_ACTION_HELP)) {
     draw_help_overlay(P1_PAD);
-  } else {
-    render_push_text((Render_Command_Text) {
-      .position.x = 8, .position.y = 220,
-      .text = "HOLD HELP FOR BINDINGS   PAUSE FOR MENU", 
-    });
-  }
-
-  {
-    int y = 216 - 2 * g_font2.glyph_height - g_font1.glyph_height;
-
-    render_push_text((Render_Command_Text) {
-      .font = &g_font1, .position = (Vector2) {8, y},
-      .color = (Render_Color) {128, 128, 128},
-      .text = "HI SRG TEAM",
-    });
-
-    render_push_text((Render_Command_Text) {
-      .font = &g_font2, .position = (Vector2) {8, y + g_font1.glyph_height},
-      .color = (Render_Color) {128, 128, 128},
-      .text = "Another Font,\nOh man!",
-    });
   }
 }
 
@@ -963,8 +938,8 @@ static void load_textures(void)
     case FIDX__RES_FONT2_SRGFNT: {
       g_font2 = load_font_to_vram(g_texturefile, bytes);
     } break;
-    case FIDX__RES_LOGO_TIM: {
-      g_logo = load_tim_to_vram(g_texturefile);
+    case FIDX__RES_FONT3_SRGFNT: {
+      g_font3 = load_font_to_vram(g_texturefile, bytes);
     } break;
     case FIDX__RES_M2TEX_TIM: {
       g_m2tex = load_tim_to_vram(g_texturefile);
@@ -1014,6 +989,7 @@ int main(int argc, const char **argv)
   }
 
   load_textures();
+  hud_initialize(&g_font1, &g_font3);
 
   //
   // Songs. Parsed once into note events in main RAM; the instruments they
@@ -1025,10 +1001,18 @@ int main(int argc, const char **argv)
   scene_reset_box(&scene);
   scene.player_position = PLAYER_START;
   camera_initialize(&scene.camera, scene.player_position);
-  scene.logo_position = (Vector2) {16, 16};
-  scene.logo_velocity = (Vector2) {LOGO_SPEED, LOGO_SPEED};
   settings_load(&scene);
   scene_enter_gameplay(&scene);
+
+  scene.hud.health_max  = MOCK_HEALTH_MAX;
+  scene.hud.health      = MOCK_HEALTH_MAX;
+  scene.auto_weapon     = MOCK_WEAPON_AUTO_START;
+  scene.hud.main_weapon = g_mock_weapons[scene.main_weapon];
+  scene.hud.auto_weapon = g_mock_weapons[scene.auto_weapon];
+
+  for (int i = 0; i < RADAR_DEMO_THINGS; ++i) {
+    scene.radar_things[i] = (Vector2) {rand() % HUD_RADAR_CELLS, rand() % HUD_RADAR_CELLS};
+  }
 
   printf("Hello PSX\n");
 

@@ -30,16 +30,17 @@ to regenerate it.
 
 | Path | What |
 | --- | --- |
-| `source/` | Game source. `main.c` is currently the test scene (a D-pad-driven box plus a fake pause menu, over a 3D floor seen through the follow camera). |
+| `source/` | Game source. `main.c` is currently the test scene (a D-pad-driven box, the HUD with mock values, and a pause menu that steps those values, over a 3D floor seen through the follow camera). |
 | `source/input_pad.*` | Low-level pad driver wrapper: raw button masks, held/pressed/released edges. Game code should not call it directly. |
 | `source/input_action.*` | Action layer: named actions, one schema table per layout (UI, gameplay A, gameplay B), polling only, menu auto-repeat. |
 | `source/spu.*` | Low-level sound chip driver: uploads to sound RAM, voice key-on/off with pitch and envelope. Game code should not call it directly. |
 | `source/audio.*` | Audio layer game code uses: the instrument bank (`AUDIO_INSTRUMENTS`), MML song loading, `audio_sfx_play` (one note on an instrument), `audio_music_play/stop/fade_in/fade_out`, and the per-frame `audio_update()` sequencer. |
 | `source/mml.*` | MML song parser: text to note events. Only `audio.c` uses it. |
 | `res/audio/` | Instrument samples (`.wav`, each tuned to C4) and songs (`.mml` text). Samples are converted at build time; the `.VAG` outputs live in `run-tree/audio/` and are never committed. |
-| `engine-docs/` | Design docs per engine system (`input.md`, `audio.md`, `render.md`), the audio deep dive (`audio-research.md`) and the style guide (`code-guide.md`). |
+| `engine-docs/` | Design docs per engine system (`input.md`, `audio.md`, `render.md`, `camera.md`, `hud.md`), the audio deep dive (`audio-research.md`) and the style guide (`code-guide.md`). |
 | `source/render.*` | Double-buffered ordering-table renderer: 3D mesh commands, plus 2D rectangles, sprites and font text on their own ordering table. Flushes instead of crashing when 2D packets run out. |
 | `source/camera.*` | Fixed-angle 3D follow camera: eases after the player, turns in quarter steps, and gives screen-relative movement directions. Hands its position and rotation to `render_set_camera`. See `engine-docs/camera.md`. |
+| `source/hud.*` | Gameplay HUD in a fighter-jet style (full-height health bar with its number, score, clock, main/auto weapon, grid radar): a const layout table drawn immediate-mode from a `Hud_State` the caller fills. Its 6×8 small font is `res/HudSmall.*`. See `engine-docs/hud.md`. |
 | `source/vram.*` | Texture and CLUT placement in VRAM: shelf packing and TIM upload. See `engine-docs/render.md`. |
 | `source/memory_card.*`, `source/cdfs.*`, `source/memory_arena.*` | Memory card save/load, CD file reads, bump allocator. |
 | `system-docs/` | SDK manuals: PDFs plus converted Markdown in `md/`. |

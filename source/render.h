@@ -115,9 +115,15 @@ struct Render_Command_Mesh {
   Render_Mesh* mesh;
 };
 
+//
+// shade = 1 draws no colour of its own: it halves whatever ends up behind the
+// rectangle, a dark panel you can still see through (HUD backing). color,
+// source and texture are ignored then. See render_shade in render.c.
+//
 struct Render_Command_Quad {
   Render_Color  color;
   uint32_t      z;
+  uint8_t       shade;
   union {
     struct {
       Vector2   position;

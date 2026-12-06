@@ -302,6 +302,44 @@ void render_tile(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, in
 }
 
 //
+// A see-through dark panel, for HUD backing that must not hide the bullets
+// under it.
+//
+// Any primitive with its semi-transparency bit set is blended with what is
+// already in the framebuffer (B) by one of four GPU modes, picked by the "abr"
+// bits of the current draw mode:
+//
+//   0: B/2 + F/2    1: B + F    2: B - F    3: B + F/4
+//
+// With F = black, mode 0 is simply B/2: the panel halves whatever is behind
+// it. A TILE has no texture page of its own, so it blends with whichever abr
+// the GPU last saw. The DR_TPAGE here sets it explicitly instead of trusting
+// that, and it is sorted after the tile so it runs first (same-z draws come
+// out in reverse order, see render.h).
+//
+static void render_shade(int x, int y, int w, int h, int z)
+{
+  TILE*     tile;
+  DR_TPAGE* tpage;
+
+  _render_flush_if_overflowing(sizeof(TILE) + sizeof(DR_TPAGE));
+
+  tile  = (TILE*)     allocate_primitive(sizeof(TILE));
+  tpage = (DR_TPAGE*) allocate_primitive(sizeof(DR_TPAGE));
+
+  setTile(tile);
+  setSemiTrans(tile, 1);
+  setXY0 (tile, x, y);
+  setWH  (tile, w, h);
+  setRGB0(tile, 0, 0, 0);
+
+  setDrawTPage(tpage, 0, 0, getTPage(0, 0, 0, 0));
+
+  _sort_primitive_2d(z, tile);
+  _sort_primitive_2d(z, tpage);
+}
+
+//
 // SPRT has no texture page field, it samples from whichever page the GPU was
 // last told about, hence the DR_TPAGE. A POLY_FT4 carries its own page but costs
 // twice the bytes, and we do not need it to scale or rotate here.
@@ -690,7 +728,13 @@ static void render_command_present_text(Render_Command_Text* text_command)
 
 static void render_command_present_quad(Render_Command_Quad* quad_command)
 {
-  if (quad_command->texture) {
+  if (quad_command->shade) {
+    render_shade(quad_command->destination.x,
+                 quad_command->destination.y,
+                 quad_command->destination.w,
+                 quad_command->destination.h,
+                 quad_command->z);
+  } else if (quad_command->texture) {
     render_sprite(quad_command->texture,
 		  quad_command->source,
 		  quad_command->position,
