@@ -15,7 +15,7 @@
 #define FIDX__GAME_EXE   (8)
 #define FIDX__RES_FONT1_SRGFNT   (9)
 #define FIDX__RES_FONT2_SRGFNT   (10)
-#define FIDX__RES_LOGO_TIM   (11)
+#define FIDX__RES_FONT3_SRGFNT   (11)
 #define FIDX__RES_M1_BIN   (12)
 #define FIDX__RES_M2_BIN   (13)
 #define FIDX__RES_M2TEX_TIM   (14)

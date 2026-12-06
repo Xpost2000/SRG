@@ -45,6 +45,7 @@ psn00bsdk_add_executable(game GPREL
 					source/input_action.c
 					source/render.c
 					source/camera.c
+					source/hud.c
 					source/vram.c
 					source/font.c
 					source/serializer.c

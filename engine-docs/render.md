@@ -12,7 +12,7 @@ vram_reset();
 
 // tallest first: walk texture_ordered_file_id_table from fileslist.g.h
 GetTimInfo((const uint32_t*) file_data, &tim);
-g_logo = vram_upload_tim(&tim);
+g_icons = vram_upload_tim(&tim);
 ```
 
 Every frame, 3D first and then 2D:
@@ -26,9 +26,14 @@ render_push_quad((Render_Command_Quad) {
   .color = {0, 0, 0},
   .z = 2,
 });
+render_push_quad((Render_Command_Quad) {    // see-through dark panel, halves what is behind
+  .destination = (Rectangle32) {16, 56, 64, 32},
+  .shade = 1,
+  .z = 2,
+});
 render_push_quad((Render_Command_Quad) {
-  .texture = &g_logo,
-  .source = (Rectangle32) {0, 0, g_logo.width, g_logo.height},
+  .texture = &g_icons,
+  .source = (Rectangle32) {0, 0, g_icons.width, g_icons.height},
   .position = position,
   .color = color,
   .z = 5,
@@ -49,6 +54,11 @@ render_end_frame();
 Leave `.font` unset in a text command to use the SDK's `FntSort` debug font.
 
 ## Things that will catch you out
+
+**Text commands keep the pointer, not the characters.** Commands are only turned into GPU packets
+in `render_end_frame`, so a `char line[64]` on the stack of a draw function is gone, or reused for
+the next line, by the time its text is drawn. Give each string storage that lasts the frame: a
+static buffer per line (the pause menu in `main.c`) or a per-frame pool (`hud_text` in `hud.c`).
 
 **Two draws at the same z come out in reverse call order.** `addPrim` pushes onto the front of a
 bucket, so the later draw is drawn first and ends up underneath. Use different z values if the
@@ -96,7 +106,7 @@ built so far and starts over. Three details make this work:
 3. The GPU reads packets as it goes, so the flush waits for it to finish before reusing them.
 
 A flush costs a frame hitch, and whatever is drawn after it lands on top regardless of z. It is a
-safety net. The debug line in the test scene shows the peak bytes used and the flush count, and if
+safety net. The pause menu in the test scene shows the peak bytes used and the flush count, and if
 the count is above 0 in normal play then `RENDER_2D_PACKET_BUFFER_SIZE` needs to go up. Turn on
 **2D STRESS** in the pause menu to force flushes on purpose.
 
